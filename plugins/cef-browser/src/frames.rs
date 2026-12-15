@@ -537,10 +537,16 @@ pub fn ime_bounds(page: i32, bounds: &[Rect]) {
     }
 }
 
+/// CEF tells that text can be typed before it tells where, so until
+/// [`ime_bounds`] gives a place the message has no `rect`.
 pub fn ime_enabled(page: i32, enabled: bool) {
     let rect = DRAWN.with(|drawn| drawn.borrow().get(&page).map_or([0; 4], |drawn| drawn.ime_rect));
     for instance in instances_of(page) {
-        send(json!({"type": "ime.state", "instance": instance, "enabled": enabled, "rect": rect}));
+        let mut message = json!({"type": "ime.state", "instance": instance, "enabled": enabled});
+        if rect != [0; 4] {
+            message["rect"] = json!(rect);
+        }
+        send(message);
     }
 }
 

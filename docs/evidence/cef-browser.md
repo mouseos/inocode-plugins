@@ -51,6 +51,7 @@
 - 単体：`cargo test`（`sites`・`snapshot`・`input`）。
 - 手で動かした確かめ（同じ PC の http のページ、Windows 11）：上の道具を順に呼び、入力・選択・チェック・送信、Console と Network の記録、ダイアログ（alert・prompt）、開かないサイト（道具で開く・スクリプトで移す）、新しいページと閉じる、戻る、キー、大きさ、emulate、要求の止め、全体の画面写しを確かめた。
 - `frames`：偽のホスト（Python）で、`hello` の合言葉、`view.open`（960×600、拡大率 1.5）で 3 枚の `buffer.add` と `frame.ready`、共有メモリから読んだ絵が正しく描けていること、クリックとキーで入力欄に「Hi」が入ること、`ime.preedit` と `ime.commit` で「日本語」が入ること、ホイール、`view.resize`、`cursor`・`ime.state`・`status` が来ることを確かめた（Windows 11）。
+- `frames`（本物）：本体側（gui-mock の作業中の版、試験用のホームのデバッグ版 inocode-server）が `plugins/view/open`（800×600）で確かめた。`buffer.add` が 3 枚、最初の絵は 1〜2 秒、OpenFileMappingW でページの色が読めた。ポインタでリンクの `status`、クリックとキー「ab」、`ime.preedit`・`ime.commit` の「日本語」がページに届いた。`cursor`・`ime.state` も届いた。cancel で `view.close` が送られた（2026-12-15）。
 - 本物の inocode-server からの確かめは別に書く（下）。
 
 ## 確かめていないこと
@@ -60,3 +61,4 @@
 - 子プロセスのサンドボックスを使う形（`bootstrap.exe`）。
 - `frames` の macOS・Linux の共有メモリ（`shm_open`）は書いたが、この PC で動かしていない。
 - `ime.state` の `enabled` は CEF の `OnVirtualKeyboardRequested` から作る。マウスで入力欄を押したときに来ることは確かめたが、キーボードだけで移ったときは確かめていない。
+- CEF は入力欄に入ったことを、変換の位置（`OnImeCompositionRangeChanged`）より先に知らせる。位置がまだ分からない `ime.state` には `rect` を付けない（本体側の試験で、最初の `rect` が [0,0,0,0] だった。2026-12-15）。
