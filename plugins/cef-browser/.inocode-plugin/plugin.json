@@ -11,7 +11,7 @@
   "binaries": {
     "windows-x86_64": {
       "url": "https://github.com/mouseos/inocode-plugins/releases/download/cef-browser-v0.1.0/inocode-cef-0.1.0-windows-x86_64.zip",
-      "sha256": "4be16afc2b5d0fed8f4d10afc8f335c66c9bfd4476b8f6ecb4cd4d7eff95d277"
+      "sha256": "ebadd4c05088ebbea47727739e964e4b7eeef1d9215f90b966b0bb0684328eb4"
     }
   },
 
