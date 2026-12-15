@@ -26,7 +26,11 @@ pub struct Dialog {
 
 /// What other threads may read and change of one page.
 pub struct Page {
+    /// The size CEF draws the page at, in device-independent pixels.
     pub size: (i32, i32),
+    /// Physical pixels per device-independent pixel, from the view that
+    /// shows the page.
+    pub scale: f32,
     pub loading: bool,
     /// Counts the loads of the top frame that started or failed, so that a
     /// caller can wait for the load its own navigation started.
@@ -65,7 +69,7 @@ thread_local! {
     static DIALOGS: RefCell<HashMap<i32, JsdialogCallback>> = RefCell::new(HashMap::new());
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+pub type Job = Box<dyn FnOnce() + Send>;
 
 wrap_task! {
     struct UiJob {
@@ -81,7 +85,7 @@ wrap_task! {
     }
 }
 
-fn post(job: Job) {
+pub fn post(job: Job) {
     let mut task = UiJob::new(Arc::new(Mutex::new(Some(job))));
     post_task(ThreadId::UI, Some(&mut task));
 }
@@ -240,15 +244,68 @@ wrap_render_handler! {
             }
         }
 
+        fn screen_info(
+            &self,
+            browser: Option<&mut Browser>,
+            screen_info: Option<&mut ScreenInfo>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(page), Some(info)) = (id_of(browser), screen_info) else { return 0 };
+            let (scale, size) = STATE
+                .pages
+                .lock()
+                .expect("pages lock")
+                .get(&page)
+                .map_or((1.0, DEFAULT_SIZE), |page| (page.scale, page.size));
+            let rect = Rect { x: 0, y: 0, width: size.0, height: size.1 };
+            info.device_scale_factor = scale;
+            info.depth = 32;
+            info.depth_per_component = 8;
+            info.rect = rect.clone();
+            info.available_rect = rect;
+            1
+        }
+
         fn on_paint(
             &self,
-            _browser: Option<&mut Browser>,
-            _type_: PaintElementType,
+            browser: Option<&mut Browser>,
+            type_: PaintElementType,
             _dirty_rects: Option<&[Rect]>,
-            _buffer: *const u8,
-            _width: ::std::os::raw::c_int,
-            _height: ::std::os::raw::c_int,
+            buffer: *const u8,
+            width: ::std::os::raw::c_int,
+            height: ::std::os::raw::c_int,
         ) {
+            if let Some(page) = id_of(browser) {
+                crate::frames::paint(page, type_, buffer, width, height);
+            }
+        }
+
+        fn on_popup_show(&self, browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+            if let Some(page) = id_of(browser) {
+                crate::frames::popup_show(page, show == 1);
+            }
+        }
+
+        fn on_popup_size(&self, browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            if let (Some(page), Some(rect)) = (id_of(browser), rect) {
+                crate::frames::popup_size(page, rect);
+            }
+        }
+
+        fn on_ime_composition_range_changed(
+            &self,
+            browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            if let (Some(page), Some(bounds)) = (id_of(browser), character_bounds) {
+                crate::frames::ime_bounds(page, bounds);
+            }
+        }
+
+        fn on_virtual_keyboard_requested(&self, browser: Option<&mut Browser>, input_mode: TextInputMode) {
+            if let Some(page) = id_of(browser) {
+                crate::frames::ime_enabled(page, input_mode != TextInputMode::NONE);
+            }
         }
     }
 }
@@ -306,6 +363,7 @@ wrap_life_span_handler! {
             BROWSERS.with(|all| all.borrow_mut().remove(&page));
             REGISTRATIONS.with(|all| all.borrow_mut().remove(&page));
             DIALOGS.with(|all| all.borrow_mut().remove(&page));
+            crate::frames::forget(page);
             let empty = {
                 let mut pages = STATE.pages.lock().expect("pages lock");
                 pages.remove(&page);
@@ -469,8 +527,34 @@ pub fn answer_dialog(page: i32, accept: bool, input: Option<String>) -> Result<(
     })?
 }
 
+wrap_display_handler! {
+    struct Display;
+
+    impl DisplayHandler {
+        fn on_status_message(&self, browser: Option<&mut Browser>, value: Option<&CefString>) {
+            if let Some(page) = id_of(browser) {
+                crate::frames::status(page, &value.map(|value| value.to_string()).unwrap_or_default());
+            }
+        }
+
+        fn on_cursor_change(
+            &self,
+            browser: Option<&mut Browser>,
+            _cursor: sys::cef_cursor_handle_t,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> ::std::os::raw::c_int {
+            if let Some(page) = id_of(browser) {
+                crate::frames::cursor(page, type_);
+            }
+            1
+        }
+    }
+}
+
 wrap_client! {
     struct PageClient {
+        display: DisplayHandler,
         render: RenderHandler,
         life_span: LifeSpanHandler,
         requests: RequestHandler,
@@ -479,6 +563,10 @@ wrap_client! {
     }
 
     impl Client {
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(self.display.clone())
+        }
+
         fn render_handler(&self) -> Option<RenderHandler> {
             Some(self.render.clone())
         }
@@ -504,6 +592,7 @@ wrap_client! {
 /// Makes a page off screen; on the UI thread. Returns its id.
 pub fn create(url: &str) -> Option<i32> {
     let mut client = PageClient::new(
+        Display::new(),
         Render::new(),
         LifeSpan::new(),
         Requests::new(),
@@ -529,6 +618,7 @@ pub fn create(url: &str) -> Option<i32> {
     let page = browser.identifier();
     STATE.pages.lock().expect("pages lock").entry(page).or_insert(Page {
         size: DEFAULT_SIZE,
+        scale: 1.0,
         loading: true,
         loads: 0,
         dialog: None,
@@ -540,6 +630,11 @@ pub fn create(url: &str) -> Option<i32> {
     STATE.selected.lock().expect("selected lock").get_or_insert(page);
     STATE.changed.notify_all();
     Some(page)
+}
+
+/// The browser of `page`; on the UI thread.
+pub fn browser(page: i32) -> Option<Browser> {
+    BROWSERS.with(|browsers| browsers.borrow().get(&page).cloned())
 }
 
 /// Runs `job` with the browser of `page`, on the UI thread.

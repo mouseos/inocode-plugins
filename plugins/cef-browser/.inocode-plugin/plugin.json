@@ -22,7 +22,19 @@
     }
   },
 
-  "activation": { "on": ["tool"], "toolsCache": true },
+  "activation": { "on": ["view:browser", "tool"], "toolsCache": true },
+
+  "views": [
+    {
+      "id": "browser",
+      "kind": "frames",
+      "title": "ブラウザー",
+      "places": ["side", "expanded", "window"],
+      "server": "browser",
+      "input": { "keyboard": true, "pointer": true, "ime": true },
+      "accessibility": false
+    }
+  ],
 
   "settings": {
     "homePage": { "type": "string", "title": "最初に開くページ", "default": "about:blank" },
@@ -40,7 +52,7 @@
     "network": { "hosts": ["*"] },
     "files": { "read": ["*"], "write": ["${PLUGIN_DATA}", "*"] },
     "process": { "exec": [ { "command": "${PLUGIN_BIN}/inocode-cef", "args": ["--type=*"] } ] },
-    "views": [],
+    "views": ["browser"],
     "hooks": { "events": [] },
     "provider": false
   },

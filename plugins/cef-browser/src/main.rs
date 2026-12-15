@@ -8,8 +8,10 @@
 //! from the command line.
 
 mod events;
+mod frames;
 mod input;
 mod mcp;
+mod shm;
 mod sites;
 mod snapshot;
 mod tools;
@@ -75,6 +77,7 @@ fn main() {
         std::process::exit(1);
     }
 
+    frames::connect();
     std::thread::spawn(|| {
         mcp::serve(tools::Tools);
         ui::exit();

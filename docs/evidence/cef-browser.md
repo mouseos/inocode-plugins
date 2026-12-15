@@ -1,7 +1,8 @@
 # cef-browser（既定のブラウザーのプラグイン）
 
-- **対象と範囲：** inocode の `docs/plugin-spec.md` の 3 節「ブラウザーのプラグイン（既定の CEF）と DevTools の道具」のうち、プラグインの MCP サーバーの側。画面（`frames`、5 節）は作っていない。
+- **対象と範囲：** inocode の `docs/plugin-spec.md` の 3 節「ブラウザーのプラグイン（既定の CEF）と DevTools の道具」のうちプラグインの側と、5 節の `frames` の受け渡しのプラグインの側。GUI の見た目は含まない。
 - **関連ソース：** `plugins/cef-browser/`（`src/main.rs` 起動と CEF の設定、`src/ui.rs` CEF の UI スレッドの処理・DevTools の受け渡し、`src/tools.rs` MCP の道具、`src/snapshot.rs` 読み上げの木の文章、`src/events.rs` Console と Network の記録、`src/sites.rs` 開かないサイト、`src/input.rs` キー、`src/mcp.rs` MCP の stdio）、`.inocode-plugin/plugin.json`、`package.py`。
+- **ユーザーの決定（2026-12-15）：** `frames` の細部（仕様では未決）について「マルチプラットフォーム共通仕様で出いること。この条件で最善で」。配布のアーカイブは「GitHub Releases に置く」。
 - **根拠の状態：** UNSUPPORTED_APPROVED。仕様の「人が決めたこと」（2026-12-01：既定は全 OS で CEF、DevTools の道具を一式入れる、プラグインは別のリポジトリ。8 節 Q15・Q16。2026-12-02：ページの文章を乱数入りのタグで囲む、危ない操作は承認モードに従う、無い道具は「動詞_名詞」で足す）。効果を測った研究はない。ページの文章の印の論文（Hines ほか、arXiv:2403.14720、査読前）は inocode の `docs/evidence/inocode-plugins.md` にある。
 
 ## 確かめた事実（公式の資料とソース。2026-12-15）
@@ -22,6 +23,20 @@
 - 開かないサイト：設定 `blockedHosts`（`INOCODE_PLUGIN_OPTION_BLOCKEDHOSTS`）。道具で開く前に断り、ページの中の移動・転送は CEF の `OnBeforeBrowse` で止める。新しい窓を開くページは、同じく画面の外の新しいページにする。
 - 危ない操作の承認は inocode の承認モードに任せる（道具の呼び出しはどれもスレッドの承認モードで決まる）。道具の注釈 `readOnlyHint` は付けるが、inocode はそれを信用しない。
 
+## `frames` の受け渡し（全 OS で同じ取り決め）
+
+仕様 5 節の案を元に、OS で分かれていたところを一つにした。作業者が選んだもので、本体側（GUI とサーバー）はまだ無い。
+
+- **通り道：** ホストが同じ PC のループバックで TCP を待ち、`INOCODE_VIEW_ENDPOINT`（`127.0.0.1:<ポート>`）と `INOCODE_VIEW_TOKEN` で渡す。プラグインはつないで最初に `hello` で合言葉を送る。名前付きパイプと Unix ドメインソケットの二本立てをやめたのは、Rust の標準と tokio だけで全 OS 同じに書けるため。ほかのプログラムもポートにはつなげるが、128 ビットの合言葉が要る。
+- **メッセージ：** 4 バイトの長さ（リトルエンディアン）と UTF-8 の JSON（仕様のまま）。メッセージの名前は JSON の `type` に入れる（例 `{"type": "frame.ready", "instance": 7, ...}`）。中身は仕様 5.4・5.5 の表のとおり。
+- **絵の置き場：** 名前付きの共有メモリ。Windows は名前付きのファイル対応付け（`Local\inocode-view-<乱数>`）、macOS と Linux は `shm_open`（`/iv-<乱数>`。macOS の名前の長さの上限 31 文字に収まる）。`buffer.add` の `shm` に名前を入れ、ホストは名前で開く。Linux の `memfd` を渡す形は、TCP ではファイル記述子を運べないので使わない。
+- **画素：** RGBA8、アルファは乗算済み（`rgba8_premultiplied`）。CEF の BGRA をプラグインが並べ替える。1 つの画面に 3 枚のバッファ。`frame.release` で返るまで、その 1 枚には描かない。空きが無ければ待ち、返ったら最新の絵を描く。`damage` は空（全体）で送る（3 枚を順に使うので、各バッファの中身は毎回全部描き直す）。
+- **大きさ：** `view.open`・`view.resize` の幅と高さは物理ピクセル、`scale` で割った大きさを CEF に渡し、CEF は物理ピクセルで描く。
+- **入力：** `pointer`・`wheel`（行は 40 ピクセル、DOM と CEF で向きが逆）・`key`（`code` と `key` から Windows の仮想キーの番号を作り、文字は `text` から送る）・`ime.preedit`・`ime.commit`・`focus`・`view.visible`。`paused` の間は入力を捨てる。
+- **プラグインから：** `hello`・`buffer.add`・`buffer.remove`・`frame.ready`・`cursor`・`ime.state`・`status`。`<select>` などのポップアップは同じ絵に合成する。
+- **作っていないもの：** `a11y.update`・`a11y.action`（読み上げの木を AccessKit に足せるかが未確認のため。説明書では `accessibility: false`）、`theme`（ページの見た目は変えない。受けて捨てる）、DevTools の画面（`devtools` の view）。
+- **`view.open` の中身：** `args.url` があればそのページを新しく開き、無ければ選ばれているページを出す。1 つのページを 2 つの画面に出せる。
+
 ## 作業者が決めた細部（仕様に値が無かったもの）
 
 - 待つ時間：読み込み 15 秒（`timeout` で変えられる）、`wait_for` 5 秒、DevTools の返事 30 秒。JavaScript のダイアログが開いたら待つのをやめ、結果にダイアログのことを書く。
@@ -35,6 +50,7 @@
 
 - 単体：`cargo test`（`sites`・`snapshot`・`input`）。
 - 手で動かした確かめ（同じ PC の http のページ、Windows 11）：上の道具を順に呼び、入力・選択・チェック・送信、Console と Network の記録、ダイアログ（alert・prompt）、開かないサイト（道具で開く・スクリプトで移す）、新しいページと閉じる、戻る、キー、大きさ、emulate、要求の止め、全体の画面写しを確かめた。
+- `frames`：偽のホスト（Python）で、`hello` の合言葉、`view.open`（960×600、拡大率 1.5）で 3 枚の `buffer.add` と `frame.ready`、共有メモリから読んだ絵が正しく描けていること、クリックとキーで入力欄に「Hi」が入ること、`ime.preedit` と `ime.commit` で「日本語」が入ること、ホイール、`view.resize`、`cursor`・`ime.state`・`status` が来ることを確かめた（Windows 11）。
 - 本物の inocode-server からの確かめは別に書く（下）。
 
 ## 確かめていないこと
@@ -42,3 +58,5 @@
 - macOS・Linux でのビルドと動き（`binaries` は Windows x64 だけ）。
 - `drag` は mouse の出来事を送るだけで、HTML の drag and drop が起きるかは確かめていない。
 - 子プロセスのサンドボックスを使う形（`bootstrap.exe`）。
+- `frames` の macOS・Linux の共有メモリ（`shm_open`）は書いたが、この PC で動かしていない。
+- `ime.state` の `enabled` は CEF の `OnVirtualKeyboardRequested` から作る。マウスで入力欄を押したときに来ることは確かめたが、キーボードだけで移ったときは確かめていない。

@@ -49,6 +49,26 @@ fn named(name: &str) -> Option<(&'static str, &'static str, u32, Option<&'static
     })
 }
 
+/// The Windows virtual-key code CEF takes for a key the host names by its
+/// DOM `key` and `code`.
+pub fn windows_key_code(key: &str, code: &str) -> u32 {
+    if let Some(letter) = code.strip_prefix("Key").filter(|rest| rest.len() == 1) {
+        return letter.as_bytes()[0].to_ascii_uppercase() as u32;
+    }
+    if let Some(digit) = code.strip_prefix("Digit").filter(|rest| rest.len() == 1) {
+        return digit.as_bytes()[0] as u32;
+    }
+    if let Some((_, bit)) = modifier(key) {
+        return match bit {
+            1 => 18,
+            2 => 17,
+            4 => 91,
+            _ => 16,
+        };
+    }
+    parse(key).map_or(0, |press| press.key_code)
+}
+
 /// Reads `Control+Shift+A`, `Enter` or `a`.
 pub fn parse(spec: &str) -> Result<Press, String> {
     let parts: Vec<&str> = match spec {
@@ -141,5 +161,8 @@ mod tests {
         assert_eq!(parse("+").unwrap().key, "+");
         assert!(parse("Hyper+a").is_err());
         assert!(parse("abc").is_err());
+        assert_eq!(windows_key_code("a", "KeyA"), 65);
+        assert_eq!(windows_key_code("Enter", "Enter"), 13);
+        assert_eq!(windows_key_code("Shift", "ShiftLeft"), 16);
     }
 }
