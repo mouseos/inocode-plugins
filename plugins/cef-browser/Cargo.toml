@@ -1,0 +1,13 @@
+[package]
+name = "inocode-cef"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-3-Clause"
+description = "The default browser of inocode: CEF with the page and DevTools tools as an MCP server"
+publish = false
+
+[dependencies]
+cef = { version = "=158.1.1", default-features = false }
+serde_json = "1"
+base64 = "0.22"
+getrandom = "0.2"

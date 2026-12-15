@@ -1,0 +1,49 @@
+{
+  "apiVersion": 1,
+  "name": "cef-browser",
+  "version": "0.1.0",
+  "displayName": "ブラウザー（CEF）",
+  "description": "CEF のブラウザーと、ページの操作・DevTools の道具",
+  "author": { "name": "inocode" },
+  "license": "BSD-3-Clause",
+  "engines": { "inocode": ">=0.1.0" },
+
+  "binaries": {
+    "windows-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/cef-browser-v0.1.0/inocode-cef-0.1.0-windows-x86_64.zip",
+      "sha256": "4be16afc2b5d0fed8f4d10afc8f335c66c9bfd4476b8f6ecb4cd4d7eff95d277"
+    }
+  },
+
+  "mcpServers": {
+    "browser": {
+      "command": "${PLUGIN_BIN}/inocode-cef",
+      "args": ["--mcp", "--profile", "${PLUGIN_DATA}/profile"]
+    }
+  },
+
+  "activation": { "on": ["tool"], "toolsCache": true },
+
+  "settings": {
+    "homePage": { "type": "string", "title": "最初に開くページ", "default": "about:blank" },
+    "blockedHosts": {
+      "type": "array",
+      "items": { "type": "string" },
+      "title": "開かないサイト",
+      "description": "ホスト名。そのホストと、その下のホスト（example.com なら www.example.com も）を開かない",
+      "default": []
+    }
+  },
+
+  "permissions": {
+    "browser": true,
+    "network": { "hosts": ["*"] },
+    "files": { "read": ["*"], "write": ["${PLUGIN_DATA}", "*"] },
+    "process": { "exec": [ { "command": "${PLUGIN_BIN}/inocode-cef", "args": ["--type=*"] } ] },
+    "views": [],
+    "hooks": { "events": [] },
+    "provider": false
+  },
+
+  "workspaceTrust": { "untrusted": "full" }
+}

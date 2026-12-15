@@ -7,4 +7,12 @@
 - カタログの外のリポジトリから取るプラグインは、`source.sha` に 40 桁のコミット SHA を書いて固定します。固定していないものを inocode は入れません。
 - 大きな実行ファイルは、OS ごとのアーカイブを説明書の `binaries` に URL と SHA-256 で書きます。
 
-今はプラグインがまだありません。
+## プラグイン
+
+| 名前 | 中身 |
+|---|---|
+| `cef-browser` | 既定のブラウザー。CEF のページを画面の外で描き、ページの操作と DevTools の道具を MCP で出す（`plugins/cef-browser`） |
+
+## ビルド
+
+Rust のワークスペースです。`cargo build --release` で `target/release` に `inocode-cef` と CEF の実行時のファイルができます。CEF（最小版）はビルドのときに取ってきます。置き場所は環境変数 `CEF_PATH` で決められます。CMake と Ninja、Windows では MSVC が要ります。

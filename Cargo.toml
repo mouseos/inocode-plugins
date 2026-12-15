@@ -1,0 +1,3 @@
+[workspace]
+members = ["plugins/cef-browser"]
+resolver = "2"

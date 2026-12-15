@@ -1,5 +1,11 @@
 {
   "name": "inocode-plugins",
   "owner": { "name": "inocode" },
-  "plugins": []
+  "plugins": [
+    {
+      "name": "cef-browser",
+      "description": "CEF のブラウザーと、ページの操作・DevTools の道具",
+      "source": "./plugins/cef-browser"
+    }
+  ]
 }
