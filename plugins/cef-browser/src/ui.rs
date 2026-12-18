@@ -65,6 +65,8 @@ pub static STATE: std::sync::LazyLock<State> = std::sync::LazyLock::new(|| State
 
 thread_local! {
     static BROWSERS: RefCell<BTreeMap<i32, Browser>> = const { RefCell::new(BTreeMap::new()) };
+    /// The toolbars of the views ([`crate::toolbar`]); they are not pages.
+    static BARS: RefCell<BTreeMap<i32, Browser>> = const { RefCell::new(BTreeMap::new()) };
     static REGISTRATIONS: RefCell<HashMap<i32, Registration>> = RefCell::new(HashMap::new());
     static DIALOGS: RefCell<HashMap<i32, JsdialogCallback>> = RefCell::new(HashMap::new());
     static MENUS: RefCell<HashMap<i32, RunContextMenuCallback>> = RefCell::new(HashMap::new());
@@ -227,9 +229,24 @@ wrap_dev_tools_message_observer! {
             let params: Value = params
                 .and_then(|bytes| serde_json::from_slice(bytes).ok())
                 .unwrap_or(Value::Null);
-            crate::events::record(page, &method.to_string(), params);
+            let method = method.to_string();
+            if method == "Runtime.bindingCalled" {
+                if params.get("name").and_then(Value::as_str) == Some(crate::toolbar::BINDING) {
+                    let payload = params.get("payload").and_then(Value::as_str).unwrap_or("");
+                    crate::frames::bar_message(page, payload);
+                }
+                return;
+            }
+            crate::events::record(page, &method, params);
         }
     }
+}
+
+/// The scale and the size in device-independent pixels that `id`, a page
+/// or a toolbar, is drawn at.
+fn geometry(id: i32) -> (f32, (i32, i32)) {
+    let page = STATE.pages.lock().expect("pages lock").get(&id).map(|page| (page.scale, page.size));
+    page.or_else(|| crate::frames::bar_geometry(id)).unwrap_or((1.0, DEFAULT_SIZE))
 }
 
 wrap_render_handler! {
@@ -237,9 +254,7 @@ wrap_render_handler! {
 
     impl RenderHandler {
         fn view_rect(&self, browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
-            let size = id_of(browser)
-                .and_then(|page| STATE.pages.lock().expect("pages lock").get(&page).map(|page| page.size))
-                .unwrap_or(DEFAULT_SIZE);
+            let size = id_of(browser).map_or(DEFAULT_SIZE, |id| geometry(id).1);
             if let Some(rect) = rect {
                 rect.x = 0;
                 rect.y = 0;
@@ -253,13 +268,8 @@ wrap_render_handler! {
             browser: Option<&mut Browser>,
             screen_info: Option<&mut ScreenInfo>,
         ) -> ::std::os::raw::c_int {
-            let (Some(page), Some(info)) = (id_of(browser), screen_info) else { return 0 };
-            let (scale, size) = STATE
-                .pages
-                .lock()
-                .expect("pages lock")
-                .get(&page)
-                .map_or((1.0, DEFAULT_SIZE), |page| (page.scale, page.size));
+            let (Some(id), Some(info)) = (id_of(browser), screen_info) else { return 0 };
+            let (scale, size) = geometry(id);
             let rect = Rect { x: 0, y: 0, width: size.0, height: size.1 };
             info.device_scale_factor = scale;
             info.depth = 32;
@@ -379,8 +389,84 @@ wrap_life_span_handler! {
                 *selected = STATE.pages.lock().expect("pages lock").keys().next().copied();
             }
             STATE.changed.notify_all();
-            if empty && STATE.exiting.load(Ordering::SeqCst) {
-                quit_message_loop();
+            if empty {
+                quit_if_done();
+            }
+        }
+    }
+}
+
+/// Leaves the message loop once exiting and no page or toolbar is left.
+fn quit_if_done() {
+    let empty = STATE.pages.lock().expect("pages lock").is_empty() && BARS.with(|all| all.borrow().is_empty());
+    if empty && STATE.exiting.load(Ordering::SeqCst) {
+        quit_message_loop();
+    }
+}
+
+wrap_life_span_handler! {
+    struct BarLifeSpan;
+
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: ::std::os::raw::c_int,
+            _target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            1
+        }
+
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(browser) = browser else { return };
+            let bar = browser.identifier();
+            let mut observer = Observer::new();
+            if let Some(registration) = browser
+                .host()
+                .and_then(|host| host.add_dev_tools_message_observer(Some(&mut observer)))
+            {
+                REGISTRATIONS.with(|all| all.borrow_mut().insert(bar, registration));
+            }
+            // V8 adds a binding to the contexts made later only while the
+            // Runtime domain is enabled.
+            devtools_now(browser, "Runtime.enable", serde_json::json!({}));
+            devtools_now(browser, "Runtime.addBinding", serde_json::json!({"name": crate::toolbar::BINDING}));
+            BARS.with(|all| all.borrow_mut().insert(bar, browser.clone()));
+        }
+
+        fn on_before_close(&self, browser: Option<&mut Browser>) {
+            let Some(bar) = id_of(browser) else { return };
+            BARS.with(|all| all.borrow_mut().remove(&bar));
+            REGISTRATIONS.with(|all| all.borrow_mut().remove(&bar));
+            MENUS.with(|all| all.borrow_mut().remove(&bar));
+            crate::frames::forget(bar);
+            quit_if_done();
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct BarLoads;
+
+    impl LoadHandler {
+        fn on_load_end(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _http_status_code: ::std::os::raw::c_int,
+        ) {
+            if let (Some(bar), Some(true)) = (id_of(browser), frame.map(|frame| frame.is_main() == 1)) {
+                crate::frames::bar_loaded(bar);
             }
         }
     }
@@ -427,14 +513,15 @@ wrap_load_handler! {
             &self,
             browser: Option<&mut Browser>,
             is_loading: ::std::os::raw::c_int,
-            _can_go_back: ::std::os::raw::c_int,
-            _can_go_forward: ::std::os::raw::c_int,
+            can_go_back: ::std::os::raw::c_int,
+            can_go_forward: ::std::os::raw::c_int,
         ) {
-            let Some(page) = id_of(browser) else { return };
-            if let Some(page) = STATE.pages.lock().expect("pages lock").get_mut(&page) {
+            let Some(id) = id_of(browser) else { return };
+            if let Some(page) = STATE.pages.lock().expect("pages lock").get_mut(&id) {
                 page.loading = is_loading == 1;
             }
             STATE.changed.notify_all();
+            crate::frames::loading_changed(id, is_loading == 1, can_go_back == 1, can_go_forward == 1);
         }
 
         fn on_load_start(
@@ -554,6 +641,21 @@ wrap_display_handler! {
             }
             1
         }
+
+        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let Some(page) = id_of(browser) {
+                crate::frames::title_changed(page, &title.map(|title| title.to_string()).unwrap_or_default());
+            }
+        }
+
+        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            if frame.is_none_or(|frame| frame.is_main() != 1) {
+                return;
+            }
+            if let Some(page) = id_of(browser) {
+                crate::frames::address_changed(page, &url.map(|url| url.to_string()).unwrap_or_default());
+            }
+        }
     }
 }
 
@@ -586,11 +688,14 @@ wrap_context_menu_handler! {
     impl ContextMenuHandler {
         fn on_before_context_menu(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
+            if id_of(browser).is_some_and(|id| BARS.with(|all| all.borrow().contains_key(&id))) {
+                return;
+            }
             if let Some(model) = model {
                 if model.count() > 0 {
                     model.add_separator();
@@ -686,28 +791,24 @@ pub fn show_devtools(page: i32, at: Option<Point>) {
 
 wrap_delete_cookies_callback! {
     struct CookiesDeleted {
-        instance: i64,
+        done: mpsc::Sender<i32>,
     }
 
     impl DeleteCookiesCallback {
         fn on_complete(&self, num_deleted: ::std::os::raw::c_int) {
-            crate::frames::data_cleared(self.instance, num_deleted);
+            let _ = self.done.send(num_deleted);
         }
     }
 }
 
-/// Deletes every cookie and empties the cache of every page; `instance`
-/// is told when the cookies are gone. On the UI thread.
-pub fn clear_browsing_data(instance: i64) {
-    let browsers: Vec<Browser> = BROWSERS.with(|all| all.borrow().values().cloned().collect());
-    for browser in &browsers {
-        devtools_now(browser, "Network.clearBrowserCache", serde_json::json!({}));
-    }
-    let mut done = CookiesDeleted::new(instance);
-    let deleted = cookie_manager_get_global_manager(None)
-        .map(|cookies| cookies.delete_cookies(None, None, Some(&mut done)) == 1);
-    if deleted != Some(true) {
-        crate::frames::data_cleared(instance, -1);
+/// Deletes every cookie; `done` gets how many, or -1 when the cookies
+/// could not be reached. On the UI thread.
+pub fn delete_cookies(done: mpsc::Sender<i32>) {
+    let mut callback = CookiesDeleted::new(done.clone());
+    let started = cookie_manager_get_global_manager(None)
+        .map(|cookies| cookies.delete_cookies(None, None, Some(&mut callback)) == 1);
+    if started != Some(true) {
+        let _ = done.send(-1);
     }
 }
 
@@ -797,6 +898,65 @@ pub fn create(url: &str) -> Option<i32> {
     Some(page)
 }
 
+wrap_client! {
+    struct BarClient {
+        display: DisplayHandler,
+        render: RenderHandler,
+        life_span: LifeSpanHandler,
+        loads: LoadHandler,
+        menus: ContextMenuHandler,
+    }
+
+    impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(self.menus.clone())
+        }
+
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(self.display.clone())
+        }
+
+        fn render_handler(&self) -> Option<RenderHandler> {
+            Some(self.render.clone())
+        }
+
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(self.life_span.clone())
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(self.loads.clone())
+        }
+    }
+}
+
+/// Makes a view's toolbar off screen; on the UI thread. Returns its id.
+pub fn create_bar() -> Option<i32> {
+    let mut client = BarClient::new(Display::new(), Render::new(), BarLifeSpan::new(), BarLoads::new(), Menus::new());
+    let window = WindowInfo {
+        windowless_rendering_enabled: 1,
+        ..Default::default()
+    };
+    let settings = BrowserSettings {
+        windowless_frame_rate: 30,
+        ..Default::default()
+    };
+    let browser = browser_host_create_browser_sync(
+        Some(&window),
+        Some(&mut client),
+        Some(&CefString::from(crate::toolbar::url().as_str())),
+        Some(&settings),
+        None,
+        None,
+    )?;
+    Some(browser.identifier())
+}
+
+/// The browser of a page or a toolbar; on the UI thread.
+pub fn any_browser(id: i32) -> Option<Browser> {
+    browser(id).or_else(|| BARS.with(|bars| bars.borrow().get(&id).cloned()))
+}
+
 /// The browser of `page`; on the UI thread.
 pub fn browser(page: i32) -> Option<Browser> {
     BROWSERS.with(|browsers| browsers.borrow().get(&page).cloned())
@@ -820,7 +980,8 @@ pub fn with_browser<T: Send + 'static>(
 pub fn exit() {
     STATE.exiting.store(true, Ordering::SeqCst);
     post(Box::new(|| {
-        let browsers: Vec<Browser> = BROWSERS.with(|all| all.borrow().values().cloned().collect());
+        let mut browsers: Vec<Browser> = BROWSERS.with(|all| all.borrow().values().cloned().collect());
+        browsers.extend(BARS.with(|all| all.borrow().values().cloned().collect::<Vec<_>>()));
         if browsers.is_empty() {
             quit_message_loop();
         }

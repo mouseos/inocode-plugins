@@ -1,6 +1,6 @@
 //! The MCP tools. Names and arguments follow chrome-devtools-mcp
-//! (docs/plugin-spec.md, Q16); `get_dom_tree` and `block_network_request`
-//! are inocode's own, named the same way. The host marks the results of a
+//! (docs/plugin-spec.md, Q16); `get_dom_tree`, `block_network_request` and
+//! `clear_browsing_data` are inocode's own, named the same way. The host marks the results of a
 //! browser plugin as untrusted (core/src/plugin_host.rs, mark_untrusted), so
 //! the tools give page text as it is.
 
@@ -280,6 +280,13 @@ fn definitions() -> Vec<Value> {
             json!({"pageId": page_id(), "uid": uid("the element to start at"), "depth": {"type": "integer", "minimum": 1, "description": "How many levels to show (default 6)."}}),
             &["pageId"],
             true,
+        ),
+        tool(
+            "clear_browsing_data",
+            "Delete every cookie of the browser and empty its cache, for all pages.",
+            json!({}),
+            &[],
+            false,
         ),
         tool(
             "block_network_request",
@@ -1270,6 +1277,18 @@ fn block_network_request(args: &Value) -> Outcome {
     .into())
 }
 
+fn clear_browsing_data() -> Outcome {
+    let page = page(&json!({}))?;
+    cdp(page, "Network.clearBrowserCache", json!({}))?;
+    let (done, deleted) = std::sync::mpsc::channel();
+    ui::run(move || ui::delete_cookies(done))?;
+    match deleted.recv_timeout(Duration::from_secs(30)) {
+        Ok(count) if count >= 0 => Ok(format!("Deleted {count} cookies and emptied the cache.").into()),
+        Ok(_) => Err("the cache was emptied, but the cookies could not be reached".into()),
+        Err(_) => Err("the cache was emptied, but the cookies were not deleted in 30 seconds".into()),
+    }
+}
+
 impl Tools {
     pub fn list(&self) -> Vec<Value> {
         definitions()
@@ -1304,6 +1323,7 @@ impl Tools {
             "get_css_styles" => get_css_styles(args),
             "get_dom_tree" => get_dom_tree(args),
             "block_network_request" => block_network_request(args),
+            "clear_browsing_data" => clear_browsing_data(),
             _ => Err(format!("unknown tool {name}")),
         });
         match outcome {

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+:root {
+  --bg: #1e1e1e;
+  --fg: #d4d4d4;
+  --font: system-ui, "Yu Gothic UI", "Segoe UI", sans-serif;
+  --size: 13px;
+  --field: color-mix(in srgb, var(--bg) 93%, var(--fg));
+  --hover: color-mix(in srgb, var(--bg) 85%, var(--fg));
+  --accent: #3794ff;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
+  font: var(--size) var(--font); user-select: none; }
+body { display: flex; align-items: center; gap: 2px; padding: 0 6px; box-sizing: border-box; position: relative; }
+button { width: 28px; height: 28px; flex: none; border: 0; border-radius: 4px; background: transparent;
+  color: var(--fg); font: 16px var(--font); padding: 0; cursor: pointer; }
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: .35; cursor: default; }
+input { flex: 1; min-width: 0; height: 26px; margin-left: 4px; border: 1px solid transparent; border-radius: 4px;
+  background: var(--field); color: var(--fg); font: var(--size) var(--font); padding: 0 8px; outline: none;
+  user-select: text; }
+input:focus { border-color: var(--accent); }
+#progress { position: absolute; left: 0; bottom: 0; height: 2px; width: 30%; background: var(--accent);
+  visibility: hidden; }
+body.loading #progress { visibility: visible; animation: slide 1.2s linear infinite; }
+@keyframes slide { from { left: -30%; } to { left: 100%; } }
+</style>
+</head>
+<body>
+<button id="back" title="戻る" disabled>&#x2190;</button>
+<button id="forward" title="進む" disabled>&#x2192;</button>
+<button id="reload" title="再読み込み">&#x21BB;</button>
+<input id="address" spellcheck="false" autocomplete="off" aria-label="アドレス">
+<div id="progress"></div>
+<script>
+"use strict";
+const field = document.getElementById("address");
+const reload = document.getElementById("reload");
+let shown = { url: "", loading: false, back: false, forward: false };
+let edited = false;
+
+function tell(message) {
+  if (typeof inocodeBar === "function") inocodeBar(JSON.stringify(message));
+}
+
+window.inocodeState = (state) => {
+  shown = state;
+  document.getElementById("back").disabled = !state.back;
+  document.getElementById("forward").disabled = !state.forward;
+  reload.textContent = state.loading ? "\u00D7" : "\u21BB";
+  reload.title = state.loading ? "読み込みを中止" : "再読み込み";
+  document.body.classList.toggle("loading", state.loading);
+  if (!edited || document.activeElement !== field) {
+    field.value = state.url;
+    edited = false;
+  }
+};
+
+window.inocodeTheme = (tokens) => {
+  const names = { "color.bg": "--bg", "color.fg": "--fg", "font.ui": "--font" };
+  for (const [token, name] of Object.entries(names)) {
+    if (typeof tokens[token] === "string") document.documentElement.style.setProperty(name, tokens[token]);
+  }
+  if (typeof tokens["font.size"] === "number") {
+    document.documentElement.style.setProperty("--size", tokens["font.size"] + "px");
+  }
+};
+
+for (const button of document.querySelectorAll("button")) {
+  // The buttons leave the keys where they were.
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+}
+document.getElementById("back").addEventListener("click", () => tell({ type: "back" }));
+document.getElementById("forward").addEventListener("click", () => tell({ type: "forward" }));
+reload.addEventListener("click", () => tell({ type: shown.loading ? "stop" : "reload" }));
+
+// The first click selects the whole address, as browsers do; later clicks place the caret.
+field.addEventListener("mousedown", (event) => {
+  if (document.activeElement !== field) {
+    event.preventDefault();
+    field.focus();
+  }
+});
+field.addEventListener("focus", () => field.select());
+field.addEventListener("input", () => { edited = true; });
+field.addEventListener("blur", () => {
+  if (!edited) field.value = shown.url;
+});
+field.addEventListener("keydown", (event) => {
+  if (event.isComposing) return;
+  if (event.key === "Enter") {
+    event.preventDefault();
+    edited = false;
+    tell({ type: "go", text: field.value });
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    edited = false;
+    field.value = shown.url;
+    field.select();
+  }
+});
+</script>
+</body>
+</html>

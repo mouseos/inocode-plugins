@@ -9,8 +9,15 @@
 //!   premultiplied alpha; `buffer.add` names one with `shm`. Each view
 //!   instance has three; a buffer is not drawn into again until the host
 //!   gives it back with `frame.release`.
+//! - Each view instance shows a page of its own under a toolbar
+//!   ([`crate::toolbar`]), and names its tab with `view.title`. Both are
+//!   browsers drawn off screen and put together in the instance's buffers.
+//!   The pointer goes to the part under it, or to the part a held button
+//!   was pressed in; keys and the IME go to the part last pressed in.
 //!
 //! Everything here but the reading of the channel runs on CEF's UI thread.
+//! CEF may call back into this module from inside a CEF call, so no CEF
+//! call is made while [`VIEWS`] or [`DRAWN`] is borrowed.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -22,6 +29,7 @@ use cef::*;
 use serde_json::{json, Value};
 
 use crate::shm::Shared;
+use crate::toolbar;
 use crate::ui::{self, STATE};
 
 const BUFFERS: u32 = 3;
@@ -82,18 +90,80 @@ struct Buffer {
     busy: bool,
 }
 
+/// The two parts of a view: the toolbar at the top and the page below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Bar,
+    Page,
+}
+
 struct View {
     page: i32,
+    bar: Option<i32>,
+    /// The size the host gave, in physical pixels, and its scale.
     width: i32,
     height: i32,
+    scale: f32,
     buffers: Vec<Buffer>,
     next_buffer: u32,
     /// A frame is waiting for a free buffer.
     waiting: bool,
     paused: bool,
+    /// The host's keys come to this view.
+    focused: bool,
+    /// The part the keys and the IME go to.
+    keys: Part,
+    /// The part under the pointer, and the part a held button was pressed in.
+    hover: Option<Part>,
+    captured: Option<Part>,
+    /// The host's theme tokens, for the toolbar.
+    theme: Value,
 }
 
-/// What a page drew last, in physical pixels, BGRA as CEF gives it.
+impl View {
+    fn bar_height(&self) -> i32 {
+        match self.bar {
+            Some(_) => toolbar::physical_height(self.scale).min(self.height.max(0)),
+            None => 0,
+        }
+    }
+
+    fn browser(&self, part: Part) -> Option<i32> {
+        match part {
+            Part::Bar => self.bar,
+            Part::Page => Some(self.page),
+        }
+    }
+
+    /// Where `part` starts, in physical pixels from the view's top.
+    fn top(&self, part: Part) -> i32 {
+        match part {
+            Part::Bar => 0,
+            Part::Page => self.bar_height(),
+        }
+    }
+
+    fn part_of(&self, id: i32) -> Option<Part> {
+        if id == self.page {
+            Some(Part::Page)
+        } else if self.bar == Some(id) {
+            Some(Part::Bar)
+        } else {
+            None
+        }
+    }
+}
+
+/// The part of a view under a pointer at physical `y`.
+fn part_at(y: i32, bar_height: i32) -> Part {
+    match y < bar_height {
+        true => Part::Bar,
+        false => Part::Page,
+    }
+}
+
+/// What a page or a toolbar drew last, in physical pixels, BGRA as CEF
+/// gives it, and what it said of its cursor and IME.
 #[derive(Default)]
 struct Drawn {
     view: Vec<u8>,
@@ -102,11 +172,33 @@ struct Drawn {
     popup: Option<(Rect, Vec<u8>, i32, i32)>,
     popup_rect: Option<Rect>,
     ime_rect: [i32; 4],
+    ime_enabled: bool,
+    cursor: Option<&'static str>,
+}
+
+/// What the toolbar and the tab show of a page.
+#[derive(Default)]
+struct Nav {
+    url: String,
+    title: String,
+    loading: bool,
+    back: bool,
+    forward: bool,
+}
+
+impl Nav {
+    fn tab_title(&self) -> &str {
+        match self.title.trim().is_empty() {
+            true => &self.url,
+            false => &self.title,
+        }
+    }
 }
 
 thread_local! {
     static VIEWS: RefCell<BTreeMap<i64, View>> = const { RefCell::new(BTreeMap::new()) };
     static DRAWN: RefCell<BTreeMap<i32, Drawn>> = const { RefCell::new(BTreeMap::new()) };
+    static NAV: RefCell<BTreeMap<i32, Nav>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 fn int(message: &Value, key: &str) -> i64 {
@@ -117,16 +209,39 @@ fn scale_of(message: &Value) -> f32 {
     message.get("scale").and_then(Value::as_f64).filter(|s| *s > 0.0).unwrap_or(1.0) as f32
 }
 
-/// Sets the size CEF draws a page at from a view's physical size.
-fn size_page(page: i32, width: i64, height: i64, scale: f32) {
+fn logical(physical: i32, scale: f32) -> i32 {
+    ((physical as f32) / scale).round().max(1.0) as i32
+}
+
+fn with_view<T>(instance: i64, job: impl FnOnce(&mut View) -> T) -> Option<T> {
+    VIEWS.with(|views| views.borrow_mut().get_mut(&instance).map(job))
+}
+
+fn host_of(id: i32) -> Option<BrowserHost> {
+    ui::any_browser(id).and_then(|browser| browser.host())
+}
+
+/// The scale and the size in device-independent pixels of the toolbar `bar`.
+pub fn bar_geometry(bar: i32) -> Option<(f32, (i32, i32))> {
+    VIEWS.with(|views| {
+        let views = views.borrow();
+        let view = views.values().find(|view| view.bar == Some(bar))?;
+        Some((view.scale, (logical(view.width, view.scale), toolbar::HEIGHT)))
+    })
+}
+
+/// Sizes the page and the toolbar of a view from the view's size.
+fn size_view(instance: i64) {
+    let Some((page, bar, width, height, scale)) =
+        with_view(instance, |view| (view.page, view.bar, view.width, view.height - view.bar_height(), view.scale))
+    else {
+        return;
+    };
     if let Some(state) = STATE.pages.lock().expect("pages lock").get_mut(&page) {
-        state.size = (
-            ((width as f32) / scale).round().max(1.0) as i32,
-            ((height as f32) / scale).round().max(1.0) as i32,
-        );
+        state.size = (logical(width, scale), logical(height, scale));
         state.scale = scale;
     }
-    if let Some(host) = ui::browser(page).and_then(|browser| browser.host()) {
+    for host in [Some(page), bar].into_iter().flatten().filter_map(host_of) {
         host.notify_screen_info_changed();
         host.was_resized();
         host.invalidate(PaintElementType::VIEW);
@@ -136,68 +251,71 @@ fn size_page(page: i32, width: i64, height: i64, scale: f32) {
 fn handle(message: Value) {
     let kind = message.get("type").and_then(Value::as_str).unwrap_or("");
     let instance = int(&message, "instance");
+    let paused = || VIEWS.with(|views| views.borrow().get(&instance).is_none_or(|view| view.paused));
     match kind {
         "hello_ok" => {}
         "view.open" => open(instance, &message),
         "view.close" => close(instance),
         "view.resize" => {
-            let page = VIEWS.with(|views| {
-                let mut views = views.borrow_mut();
-                let view = views.get_mut(&instance)?;
+            let found = with_view(instance, |view| {
                 view.width = int(&message, "width") as i32;
                 view.height = int(&message, "height") as i32;
-                Some(view.page)
+                view.scale = scale_of(&message);
             });
-            if let Some(page) = page {
-                size_page(page, int(&message, "width"), int(&message, "height"), scale_of(&message));
+            if found.is_some() {
+                size_view(instance);
             }
         }
-        "view.visible" => with_host(instance, |host| {
-            host.was_hidden(i32::from(message.get("visible") == Some(&Value::Bool(false))))
-        }),
-        "focus" => with_host(instance, |host| {
-            host.set_focus(i32::from(message.get("focused") == Some(&Value::Bool(true))))
-        }),
-        "frame.release" => release(instance, int(&message, "buffer") as u32),
-        "paused" => VIEWS.with(|views| {
-            if let Some(view) = views.borrow_mut().get_mut(&instance) {
-                view.paused = message.get("paused") == Some(&Value::Bool(true));
+        "view.visible" => {
+            let hidden = i32::from(message.get("visible") == Some(&Value::Bool(false)));
+            let ids = with_view(instance, |view| [Some(view.page), view.bar]).unwrap_or_default();
+            for host in ids.into_iter().flatten().filter_map(host_of) {
+                host.was_hidden(hidden);
             }
-        }),
+        }
+        "focus" => {
+            let focused = message.get("focused") == Some(&Value::Bool(true));
+            if with_view(instance, |view| view.focused = focused).is_some() {
+                apply_focus(instance);
+            }
+        }
+        "theme" => {
+            let tokens = message.get("tokens").and_then(Value::as_object).cloned().unwrap_or_default();
+            let bar = with_view(instance, |view| {
+                if let Some(theme) = view.theme.as_object_mut() {
+                    theme.extend(tokens);
+                }
+                view.bar.map(|bar| (bar, toolbar::theme_script(&view.theme)))
+            });
+            if let Some((bar, script)) = bar.flatten() {
+                run_script(bar, &script);
+            }
+        }
+        "frame.release" => release(instance, int(&message, "buffer") as u32),
+        "paused" => {
+            with_view(instance, |view| view.paused = message.get("paused") == Some(&Value::Bool(true)));
+        }
         "key" if message.get("key").and_then(Value::as_str) == Some("F12") => {
-            let paused = VIEWS.with(|views| views.borrow().get(&instance).is_none_or(|view| view.paused));
-            if let (false, Some("down"), Some(page)) =
-                (paused, message.get("kind").and_then(Value::as_str), page_of(instance))
-            {
+            if let (false, Some("down"), Some(page)) = (
+                paused(),
+                message.get("kind").and_then(Value::as_str),
+                with_view(instance, |view| view.page),
+            ) {
                 ui::show_devtools(page, None);
             }
         }
         "context.select" | "context.cancel" => {
-            if let Some(page) = page_of(instance) {
-                let command = message.get("command").and_then(Value::as_i64).map(|command| command as i32);
-                ui::menu_answer(page, command.filter(|_| kind == "context.select"));
+            let command = message.get("command").and_then(Value::as_i64).map(|command| command as i32);
+            let ids = with_view(instance, |view| [Some(view.page), view.bar]).unwrap_or_default();
+            for id in ids.into_iter().flatten() {
+                ui::menu_answer(id, command.filter(|_| kind == "context.select"));
             }
         }
-        "browsing-data.clear" => ui::clear_browsing_data(instance),
-        "pointer" | "wheel" | "key" | "ime.preedit" | "ime.commit" => {
-            let paused = VIEWS.with(|views| views.borrow().get(&instance).is_none_or(|view| view.paused));
-            if !paused {
-                input(instance, kind, &message);
-            }
-        }
-        // `theme` and `a11y.action` need nothing from a page drawn by CEF
-        // yet; unknown messages are left alone.
+        "pointer" if !paused() => pointer(instance, &message),
+        "wheel" | "key" | "ime.preedit" | "ime.commit" if !paused() => input(instance, kind, &message),
+        // `a11y.action` needs nothing from a page drawn by CEF yet; unknown
+        // messages are left alone.
         _ => {}
-    }
-}
-
-fn page_of(instance: i64) -> Option<i32> {
-    VIEWS.with(|views| views.borrow().get(&instance).map(|view| view.page))
-}
-
-fn with_host(instance: i64, job: impl FnOnce(&BrowserHost)) {
-    if let Some(host) = page_of(instance).and_then(ui::browser).and_then(|browser| browser.host()) {
-        job(&host);
     }
 }
 
@@ -205,56 +323,192 @@ fn open(instance: i64, message: &Value) {
     if message.get("view").and_then(Value::as_str) != Some("browser") {
         return;
     }
-    let url = message.pointer("/args/url").and_then(Value::as_str).map(str::to_string);
+    let url = message
+        .pointer("/args/url")
+        .and_then(Value::as_str)
+        .filter(|url| crate::sites::blocked(url).is_none())
+        .map(str::to_string);
+    let first = VIEWS.with(|views| views.borrow().is_empty());
     let selected = *STATE.selected.lock().expect("selected lock");
     let page = match (url, selected) {
-        (Some(url), _) if crate::sites::blocked(&url).is_none() => ui::create(&url),
-        (_, Some(page)) => Some(page),
-        _ => ui::create("about:blank"),
+        (Some(url), _) => ui::create(&url),
+        (None, Some(page)) if first && ui::browser(page).is_some() => Some(page),
+        _ => ui::create(&crate::home_page()),
     };
     let Some(page) = page else { return };
-    let (width, height) = (int(message, "width") as i32, int(message, "height") as i32);
+    let bar = ui::create_bar();
+    let theme = message.pointer("/theme/tokens").filter(|tokens| tokens.is_object()).cloned().unwrap_or(json!({}));
     VIEWS.with(|views| {
         views.borrow_mut().insert(
             instance,
-            View { page, width, height, buffers: Vec::new(), next_buffer: 1, waiting: false, paused: false },
+            View {
+                page,
+                bar,
+                width: int(message, "width") as i32,
+                height: int(message, "height") as i32,
+                scale: scale_of(message),
+                buffers: Vec::new(),
+                next_buffer: 1,
+                waiting: false,
+                paused: false,
+                focused: false,
+                keys: Part::Page,
+                hover: None,
+                captured: None,
+                theme,
+            },
         )
     });
-    size_page(page, width.into(), height.into(), scale_of(message));
+    size_view(instance);
+    let title = NAV.with(|nav| nav.borrow().get(&page).map(|nav| nav.tab_title().to_string()));
+    let title = title.filter(|title| !title.is_empty()).or_else(|| ui::address(page)).unwrap_or_default();
+    send(json!({"type": "view.title", "instance": instance, "title": title}));
 }
 
+/// Closes a view with its toolbar, and its page unless another view shows
+/// it or it is the last page.
 fn close(instance: i64) {
-    let view = VIEWS.with(|views| views.borrow_mut().remove(&instance));
-    if let Some(view) = view {
-        for buffer in view.buffers {
-            send(json!({"type": "buffer.remove", "instance": instance, "buffer": buffer.id}));
+    let Some(view) = VIEWS.with(|views| views.borrow_mut().remove(&instance)) else { return };
+    for buffer in &view.buffers {
+        send(json!({"type": "buffer.remove", "instance": instance, "buffer": buffer.id}));
+    }
+    if let Some(host) = view.bar.and_then(host_of) {
+        host.close_browser(1);
+    }
+    let shown = VIEWS.with(|views| views.borrow().values().any(|other| other.page == view.page));
+    let last = STATE.pages.lock().expect("pages lock").len() <= 1;
+    if !shown && !last {
+        if let Some(host) = host_of(view.page) {
+            host.close_browser(1);
         }
+    }
+}
+
+/// Gives CEF's focus to the part of a view that takes the keys while the
+/// host's keys come to the view, and takes it from the other part.
+fn apply_focus(instance: i64) {
+    let Some((keys, focused, page, bar)) = with_view(instance, |view| (view.keys, view.focused, view.page, view.bar))
+    else {
+        return;
+    };
+    let mut parts = [(Part::Page, Some(page)), (Part::Bar, bar)];
+    // The part that loses the focus lets go of it first.
+    parts.sort_by_key(|(part, _)| *part == keys && focused);
+    for (part, id) in parts {
+        if let Some(host) = id.and_then(host_of) {
+            host.set_focus(i32::from(focused && part == keys));
+        }
+    }
+}
+
+/// Sends the keys and the IME of a view to `part`.
+fn set_keys(instance: i64, part: Part) {
+    let changed = with_view(instance, |view| std::mem::replace(&mut view.keys, part) != part).unwrap_or(false);
+    if !changed {
+        return;
+    }
+    apply_focus(instance);
+    let Some((id, top)) = with_view(instance, |view| view.browser(part).map(|id| (id, view.top(part)))).flatten() else {
+        return;
+    };
+    let (enabled, rect) = DRAWN.with(|drawn| drawn.borrow().get(&id).map_or((false, [0; 4]), |drawn| (drawn.ime_enabled, drawn.ime_rect)));
+    send(ime_state(instance, enabled, rect, top));
+}
+
+/// Makes the page of a view the one the AI's tools act on, as the person
+/// works in it.
+fn select(instance: i64) {
+    let Some(page) = with_view(instance, |view| view.page) else { return };
+    let open = STATE.pages.lock().expect("pages lock").contains_key(&page);
+    if open {
+        *STATE.selected.lock().expect("selected lock") = Some(page);
+    }
+}
+
+fn pointer(instance: i64, message: &Value) {
+    let kind = message.get("kind").and_then(Value::as_str).unwrap_or("move");
+    let y = int(message, "y") as i32;
+    let held = message.get("buttons").and_then(Value::as_array).is_some_and(|buttons| !buttons.is_empty());
+    let Some((part, target, left, entered, scale)) = with_view(instance, |view| {
+        let part = view.captured.unwrap_or_else(|| part_at(y, view.bar_height()));
+        let (left, entered) = match kind {
+            "leave" => (view.hover.take(), false),
+            _ => {
+                let old = view.hover.replace(part);
+                (old.filter(|old| *old != part), old != Some(part))
+            }
+        };
+        match kind {
+            "down" => view.captured = Some(part),
+            "up" if !held => view.captured = None,
+            _ => {}
+        }
+        let left = left.and_then(|left| Some((view.browser(left)?, view.top(left))));
+        let target = view.browser(part).map(|id| (id, view.top(part)));
+        (part, target, left, entered, view.scale)
+    }) else {
+        return;
+    };
+    if let Some((id, top)) = left {
+        let mut leave = message.clone();
+        leave["kind"] = json!("leave");
+        send_input(id, top, scale, "pointer", &leave);
+    }
+    let Some((id, top)) = target.filter(|_| kind != "leave") else { return };
+    if entered {
+        // CEF tells only changes of the cursor, so the part the pointer
+        // comes into gets the shape it last asked for.
+        let shape = DRAWN.with(|drawn| drawn.borrow().get(&id).and_then(|drawn| drawn.cursor));
+        send(json!({"type": "cursor", "instance": instance, "shape": shape.unwrap_or("default")}));
+    }
+    if kind == "down" {
+        select(instance);
+        set_keys(instance, part);
+    }
+    send_input(id, top, scale, "pointer", message);
+}
+
+fn input(instance: i64, kind: &str, message: &Value) {
+    let y = int(message, "y") as i32;
+    let Some((target, scale)) = with_view(instance, |view| {
+        let part = match kind {
+            "wheel" => view.captured.unwrap_or_else(|| part_at(y, view.bar_height())),
+            _ => view.keys,
+        };
+        (view.browser(part).map(|id| (id, view.top(part))), view.scale)
+    }) else {
+        return;
+    };
+    if kind == "key" && message.get("kind").and_then(Value::as_str) == Some("down") {
+        select(instance);
+    }
+    if let Some((id, top)) = target {
+        send_input(id, top, scale, kind, message);
     }
 }
 
 fn release(instance: i64, id: u32) {
-    let (page, waiting) = VIEWS.with(|views| {
-        let mut views = views.borrow_mut();
-        let Some(view) = views.get_mut(&instance) else { return (None, false) };
+    let waiting = with_view(instance, |view| {
         if let Some(buffer) = view.buffers.iter_mut().find(|buffer| buffer.id == id) {
             buffer.busy = false;
         }
-        (Some(view.page), std::mem::take(&mut view.waiting))
+        std::mem::take(&mut view.waiting)
     });
-    if let (Some(page), true) = (page, waiting) {
-        present(page);
+    if waiting == Some(true) {
+        present_where(|shown, _| shown == instance);
     }
 }
 
-/// Keeps what CEF drew for `page` and hands it to the views that show it.
-pub fn paint(page: i32, kind: PaintElementType, buffer: *const u8, width: i32, height: i32) {
+/// Keeps what CEF drew for the page or toolbar `id` and hands it to the
+/// views that show it.
+pub fn paint(id: i32, kind: PaintElementType, buffer: *const u8, width: i32, height: i32) {
     if buffer.is_null() || width <= 0 || height <= 0 {
         return;
     }
     let pixels = unsafe { std::slice::from_raw_parts(buffer, (width * height * 4) as usize) }.to_vec();
     DRAWN.with(|drawn| {
         let mut drawn = drawn.borrow_mut();
-        let drawn = drawn.entry(page).or_default();
+        let drawn = drawn.entry(id).or_default();
         match kind {
             PaintElementType::POPUP => {
                 if let Some(rect) = drawn.popup_rect.clone() {
@@ -268,30 +522,35 @@ pub fn paint(page: i32, kind: PaintElementType, buffer: *const u8, width: i32, h
             }
         }
     });
-    present(page);
+    present(id);
 }
 
-pub fn popup_show(page: i32, show: bool) {
+pub fn popup_show(id: i32, show: bool) {
     if !show {
         DRAWN.with(|drawn| {
-            if let Some(drawn) = drawn.borrow_mut().get_mut(&page) {
+            if let Some(drawn) = drawn.borrow_mut().get_mut(&id) {
                 drawn.popup = None;
                 drawn.popup_rect = None;
             }
         });
-        present(page);
+        present(id);
     }
 }
 
-pub fn popup_size(page: i32, rect: &Rect) {
-    let scale = STATE.pages.lock().expect("pages lock").get(&page).map_or(1.0, |page| page.scale);
+/// The scale of the views that show the page or toolbar `id`.
+fn scale_for(id: i32) -> f32 {
+    VIEWS.with(|views| views.borrow().values().find(|view| view.part_of(id).is_some()).map_or(1.0, |view| view.scale))
+}
+
+pub fn popup_size(id: i32, rect: &Rect) {
+    let scale = scale_for(id);
     let physical = Rect {
         x: (rect.x as f32 * scale).round() as i32,
         y: (rect.y as f32 * scale).round() as i32,
         width: (rect.width as f32 * scale).round() as i32,
         height: (rect.height as f32 * scale).round() as i32,
     };
-    DRAWN.with(|drawn| drawn.borrow_mut().entry(page).or_default().popup_rect = Some(physical));
+    DRAWN.with(|drawn| drawn.borrow_mut().entry(id).or_default().popup_rect = Some(physical));
 }
 
 /// Copies BGRA into RGBA; both are premultiplied.
@@ -304,22 +563,48 @@ fn swizzle(from: &[u8], to: &mut [u8]) {
     }
 }
 
-/// Draws the latest frame of `page` into a free buffer of each view that
-/// shows it, with the popup on top, and tells the host.
-fn present(page: i32) {
+/// Copies the BGRA picture `from`, `size` wide and high, into the RGBA
+/// `target`, `width` wide, with its corner at `at`. Only the rows from
+/// `rows.0` up to `rows.1` and the columns inside `target` are drawn.
+fn blit(target: &mut [u8], width: i32, rows: (i32, i32), from: &[u8], size: (i32, i32), at: (i32, i32)) {
+    let height = (target.len() / 4) as i32 / width.max(1);
+    let (first, last) = (rows.0.max(at.1).max(0), rows.1.min(at.1 + size.1).min(height));
+    let (left, right) = (at.0.max(0), (at.0 + size.0).min(width));
+    if left >= right {
+        return;
+    }
+    let count = ((right - left) * 4) as usize;
+    for y in first..last {
+        let source = (((y - at.1) * size.0 + (left - at.0)) * 4) as usize;
+        let to = ((y * width + left) * 4) as usize;
+        swizzle(&from[source..source + count], &mut target[to..to + count]);
+    }
+}
+
+fn present(id: i32) {
+    present_where(|_, view| view.part_of(id).is_some());
+}
+
+/// Draws the latest frames of the views `wanted` picks into a free buffer
+/// of each, and tells the host.
+fn present_where(wanted: impl Fn(i64, &View) -> bool) {
     DRAWN.with(|drawn| {
         let drawn = drawn.borrow();
-        let Some(drawn) = drawn.get(&page).filter(|drawn| !drawn.view.is_empty()) else { return };
+        let latest = |id: i32| drawn.get(&id).filter(|drawn| !drawn.view.is_empty());
         VIEWS.with(|views| {
-            for (instance, view) in views.borrow_mut().iter_mut().filter(|(_, view)| view.page == page) {
-                draw_into(*instance, view, drawn);
+            for (instance, view) in views.borrow_mut().iter_mut().filter(|(instance, view)| wanted(**instance, view)) {
+                let page = latest(view.page);
+                let bar = view.bar.and_then(latest);
+                if page.is_some() || bar.is_some() {
+                    draw_into(*instance, view, page, bar);
+                }
             }
         });
     });
 }
 
-fn draw_into(instance: i64, view: &mut View, drawn: &Drawn) {
-    let (width, height) = (drawn.width, drawn.height);
+fn draw_into(instance: i64, view: &mut View, page: Option<&Drawn>, bar: Option<&Drawn>) {
+    let (width, height) = (view.width.max(1), view.height.max(1));
     let len = (width * height * 4) as usize;
     if view.buffers.first().is_some_and(|buffer| buffer.memory.len() != len) {
         for buffer in view.buffers.drain(..) {
@@ -342,28 +627,24 @@ fn draw_into(instance: i64, view: &mut View, drawn: &Drawn) {
         }));
         view.buffers.push(Buffer { id, memory, busy: false });
     }
+    let top = view.bar_height();
     let Some(buffer) = view.buffers.iter_mut().find(|buffer| !buffer.busy) else {
         view.waiting = true;
         return;
     };
     let target = buffer.memory.bytes();
-    swizzle(&drawn.view, target);
-    if let Some((rect, pixels, popup_width, popup_height)) = &drawn.popup {
-        for row in 0..*popup_height {
-            let y = rect.y + row;
-            if y < 0 || y >= height {
-                continue;
-            }
-            let left = rect.x.max(0);
-            let right = (rect.x + popup_width).min(width);
-            if left >= right {
-                continue;
-            }
-            let from = ((row * popup_width + (left - rect.x)) * 4) as usize;
-            let to = ((y * width + left) * 4) as usize;
-            let count = ((right - left) * 4) as usize;
-            swizzle(&pixels[from..from + count], &mut target[to..to + count]);
+    target.fill(0);
+    if let Some(bar) = bar {
+        blit(target, width, (0, top), &bar.view, (bar.width, bar.height), (0, 0));
+    }
+    if let Some(page) = page {
+        blit(target, width, (top, height), &page.view, (page.width, page.height), (0, top));
+        if let Some((rect, pixels, popup_width, popup_height)) = &page.popup {
+            blit(target, width, (top, height), pixels, (*popup_width, *popup_height), (rect.x, rect.y + top));
         }
+    }
+    if let Some((rect, pixels, popup_width, popup_height)) = bar.and_then(|bar| bar.popup.as_ref()) {
+        blit(target, width, (0, height), pixels, (*popup_width, *popup_height), (rect.x, rect.y));
     }
     buffer.busy = true;
     send(json!({"type": "frame.ready", "instance": instance, "buffer": buffer.id, "damage": []}));
@@ -391,13 +672,13 @@ fn modifiers(message: &Value) -> u32 {
     flags
 }
 
-fn input(instance: i64, kind: &str, message: &Value) {
-    let Some(page) = page_of(instance) else { return };
-    let Some(host) = ui::browser(page).and_then(|browser| browser.host()) else { return };
-    let scale = STATE.pages.lock().expect("pages lock").get(&page).map_or(1.0, |page| page.scale);
+/// Sends one input message of the host to the page or toolbar `id`, whose
+/// top is `top` physical pixels below the view's.
+fn send_input(id: i32, top: i32, scale: f32, kind: &str, message: &Value) {
+    let Some(host) = host_of(id) else { return };
     let mouse = || MouseEvent {
         x: (int(message, "x") as f32 / scale).round() as i32,
-        y: (int(message, "y") as f32 / scale).round() as i32,
+        y: ((int(message, "y") as i32 - top) as f32 / scale).round() as i32,
         modifiers: modifiers(message),
     };
     match kind {
@@ -502,13 +783,40 @@ fn input(instance: i64, kind: &str, message: &Value) {
 /// CEF's invalid range: nothing of the text is replaced.
 const NO_RANGE: Range = Range { from: u32::MAX, to: u32::MAX };
 
-fn instances_of(page: i32) -> Vec<i64> {
+/// Where the page or toolbar `id` is shown: the view, the part, and the
+/// part's top in physical pixels and scale.
+struct Shown {
+    instance: i64,
+    part: Part,
+    top: i32,
+    scale: f32,
+    /// The pointer is over the part.
+    pointer: bool,
+    /// The part takes the keys.
+    keys: bool,
+}
+
+fn shown(id: i32) -> Vec<Shown> {
     VIEWS.with(|views| {
-        views.borrow().iter().filter(|(_, view)| view.page == page).map(|(instance, _)| *instance).collect()
+        views
+            .borrow()
+            .iter()
+            .filter_map(|(instance, view)| {
+                let part = view.part_of(id)?;
+                Some(Shown {
+                    instance: *instance,
+                    part,
+                    top: view.top(part),
+                    scale: view.scale,
+                    pointer: view.captured.or(view.hover) == Some(part),
+                    keys: view.keys == part,
+                })
+            })
+            .collect()
     })
 }
 
-pub fn cursor(page: i32, kind: CursorType) {
+pub fn cursor(id: i32, kind: CursorType) {
     let shape = match kind {
         CursorType::HAND => "pointer",
         CursorType::IBEAM | CursorType::VERTICALTEXT => "text",
@@ -525,67 +833,171 @@ pub fn cursor(page: i32, kind: CursorType) {
         CursorType::NONE => "none",
         _ => "default",
     };
-    for instance in instances_of(page) {
-        send(json!({"type": "cursor", "instance": instance, "shape": shape}));
+    DRAWN.with(|drawn| drawn.borrow_mut().entry(id).or_default().cursor = Some(shape));
+    for shown in shown(id).into_iter().filter(|shown| shown.pointer) {
+        send(json!({"type": "cursor", "instance": shown.instance, "shape": shape}));
     }
 }
 
-/// Shows the menu of `page` at `at` (view coordinates) in the views that
-/// show the page. False when none does: nobody can choose from it.
-pub fn context_menu(page: i32, at: (i32, i32), items: Vec<Value>) -> bool {
-    let instances = instances_of(page);
-    let scale = STATE.pages.lock().expect("pages lock").get(&page).map_or(1.0, |page| page.scale);
-    let (x, y) = ((at.0 as f32 * scale).round() as i32, (at.1 as f32 * scale).round() as i32);
-    for instance in &instances {
-        send(json!({"type": "context.menu", "instance": instance, "x": x, "y": y, "items": items}));
+/// Shows the menu of the page or toolbar `id` at `at` (its view
+/// coordinates) in the views that show it. False when none does: nobody
+/// can choose from it.
+pub fn context_menu(id: i32, at: (i32, i32), items: Vec<Value>) -> bool {
+    let shown = shown(id);
+    for shown in &shown {
+        let x = (at.0 as f32 * shown.scale).round() as i32;
+        let y = (at.1 as f32 * shown.scale).round() as i32 + shown.top;
+        send(json!({"type": "context.menu", "instance": shown.instance, "x": x, "y": y, "items": items}));
     }
-    !instances.is_empty()
-}
-
-/// Tells the view `instance` that the browsing data is gone: `cookies`
-/// were deleted, or -1 when the cookies could not be reached.
-pub fn data_cleared(instance: i64, cookies: i32) {
-    send(json!({"type": "browsing-data.cleared", "instance": instance, "cookies": cookies}));
+    !shown.is_empty()
 }
 
 pub fn status(page: i32, text: &str) {
-    for instance in instances_of(page) {
-        send(json!({"type": "status", "instance": instance, "text": text}));
+    for shown in shown(page).into_iter().filter(|shown| shown.part == Part::Page) {
+        send(json!({"type": "status", "instance": shown.instance, "text": text}));
     }
 }
 
+/// `ime.state` with the place of the text being typed, `rect` in the part's
+/// physical pixels; CEF tells that text can be typed before it tells where,
+/// so until it gives a place the message has no `rect`.
+fn ime_state(instance: i64, enabled: bool, rect: [i32; 4], top: i32) -> Value {
+    let mut message = json!({"type": "ime.state", "instance": instance, "enabled": enabled});
+    if rect != [0; 4] {
+        message["rect"] = json!([rect[0], rect[1] + top, rect[2], rect[3]]);
+    }
+    message
+}
+
 /// Tells the host where the text being typed is, for its IME window.
-pub fn ime_bounds(page: i32, bounds: &[Rect]) {
-    let scale = STATE.pages.lock().expect("pages lock").get(&page).map_or(1.0, |page| page.scale);
+pub fn ime_bounds(id: i32, bounds: &[Rect]) {
     let Some(last) = bounds.last() else { return };
+    let scale = scale_for(id);
     let rect = [
         (last.x as f32 * scale).round() as i32,
         (last.y as f32 * scale).round() as i32,
         (last.width.max(1) as f32 * scale).round() as i32,
         (last.height as f32 * scale).round() as i32,
     ];
-    DRAWN.with(|drawn| drawn.borrow_mut().entry(page).or_default().ime_rect = rect);
-    for instance in instances_of(page) {
-        send(json!({"type": "ime.state", "instance": instance, "enabled": true, "rect": rect}));
+    DRAWN.with(|drawn| {
+        let mut drawn = drawn.borrow_mut();
+        let drawn = drawn.entry(id).or_default();
+        drawn.ime_rect = rect;
+        drawn.ime_enabled = true;
+    });
+    for shown in shown(id).into_iter().filter(|shown| shown.keys) {
+        send(ime_state(shown.instance, true, rect, shown.top));
     }
 }
 
-/// CEF tells that text can be typed before it tells where, so until
-/// [`ime_bounds`] gives a place the message has no `rect`.
-pub fn ime_enabled(page: i32, enabled: bool) {
-    let rect = DRAWN.with(|drawn| drawn.borrow().get(&page).map_or([0; 4], |drawn| drawn.ime_rect));
-    for instance in instances_of(page) {
-        let mut message = json!({"type": "ime.state", "instance": instance, "enabled": enabled});
-        if rect != [0; 4] {
-            message["rect"] = json!(rect);
-        }
-        send(message);
+pub fn ime_enabled(id: i32, enabled: bool) {
+    let rect = DRAWN.with(|drawn| {
+        let mut drawn = drawn.borrow_mut();
+        let drawn = drawn.entry(id).or_default();
+        drawn.ime_enabled = enabled;
+        drawn.ime_rect
+    });
+    for shown in shown(id).into_iter().filter(|shown| shown.keys) {
+        send(ime_state(shown.instance, enabled, rect, shown.top));
     }
 }
 
-/// Forgets a closed page; its views show nothing more.
-pub fn forget(page: i32) {
-    DRAWN.with(|drawn| drawn.borrow_mut().remove(&page));
+fn run_script(bar: i32, script: &str) {
+    if let Some(frame) = ui::any_browser(bar).and_then(|browser| browser.main_frame()) {
+        frame.execute_java_script(Some(&CefString::from(script)), None, 0);
+    }
+}
+
+/// Tells the toolbars above `page` its address, whether it loads, and
+/// whether it can go back and forward.
+fn push_state(page: i32) {
+    let Some(script) = NAV.with(|nav| {
+        let nav = nav.borrow();
+        let nav = nav.get(&page)?;
+        Some(toolbar::state_script(&nav.url, nav.loading, nav.back, nav.forward))
+    }) else {
+        return;
+    };
+    let bars: Vec<i32> =
+        VIEWS.with(|views| views.borrow().values().filter(|view| view.page == page).filter_map(|view| view.bar).collect());
+    for bar in bars {
+        run_script(bar, &script);
+    }
+}
+
+fn send_titles(page: i32) {
+    let Some(title) = NAV.with(|nav| nav.borrow().get(&page).map(|nav| nav.tab_title().to_string())) else { return };
+    for shown in shown(page).into_iter().filter(|shown| shown.part == Part::Page) {
+        send(json!({"type": "view.title", "instance": shown.instance, "title": title}));
+    }
+}
+
+pub fn title_changed(page: i32, title: &str) {
+    NAV.with(|nav| nav.borrow_mut().entry(page).or_default().title = title.to_string());
+    send_titles(page);
+}
+
+pub fn address_changed(page: i32, url: &str) {
+    NAV.with(|nav| nav.borrow_mut().entry(page).or_default().url = url.to_string());
+    send_titles(page);
+    push_state(page);
+}
+
+pub fn loading_changed(page: i32, loading: bool, back: bool, forward: bool) {
+    NAV.with(|nav| {
+        let mut nav = nav.borrow_mut();
+        let nav = nav.entry(page).or_default();
+        (nav.loading, nav.back, nav.forward) = (loading, back, forward);
+    });
+    push_state(page);
+}
+
+/// The toolbar `bar` has loaded: it is told the state of its page and the
+/// host's theme.
+pub fn bar_loaded(bar: i32) {
+    let Some((page, theme)) = VIEWS.with(|views| {
+        let views = views.borrow();
+        let view = views.values().find(|view| view.bar == Some(bar))?;
+        Some((view.page, toolbar::theme_script(&view.theme)))
+    }) else {
+        return;
+    };
+    run_script(bar, &theme);
+    push_state(page);
+}
+
+/// What the person did in the toolbar `bar`: a JSON message from
+/// `toolbar.html`.
+pub fn bar_message(bar: i32, payload: &str) {
+    let Ok(message) = serde_json::from_str::<Value>(payload) else { return };
+    let Some((instance, page)) = VIEWS.with(|views| {
+        views.borrow().iter().find(|(_, view)| view.bar == Some(bar)).map(|(instance, view)| (*instance, view.page))
+    }) else {
+        return;
+    };
+    let Some(browser) = ui::browser(page) else { return };
+    match message.get("type").and_then(Value::as_str) {
+        Some("back") => browser.go_back(),
+        Some("forward") => browser.go_forward(),
+        Some("reload") => browser.reload(),
+        Some("stop") => browser.stop_load(),
+        Some("go") => match crate::address::url(message.get("text").and_then(Value::as_str).unwrap_or("")) {
+            Some(url) => {
+                if let Some(frame) = browser.main_frame() {
+                    frame.load_url(Some(&CefString::from(url.as_str())));
+                }
+                set_keys(instance, Part::Page);
+            }
+            None => push_state(page),
+        },
+        _ => {}
+    }
+}
+
+/// Forgets a closed page or toolbar; its views show nothing more of it.
+pub fn forget(id: i32) {
+    DRAWN.with(|drawn| drawn.borrow_mut().remove(&id));
+    NAV.with(|nav| nav.borrow_mut().remove(&id));
 }
 
 #[cfg(test)]
@@ -597,5 +1009,43 @@ mod tests {
         let mut out = [0u8; 8];
         swizzle(&[1, 2, 3, 4, 5, 6, 7, 8], &mut out);
         assert_eq!(out, [3, 2, 1, 4, 7, 6, 5, 8]);
+    }
+
+    #[test]
+    fn the_pointer_goes_to_the_toolbar_above_its_height_and_to_the_page_below() {
+        assert_eq!(part_at(0, 54), Part::Bar);
+        assert_eq!(part_at(53, 54), Part::Bar);
+        assert_eq!(part_at(54, 54), Part::Page);
+        assert_eq!(part_at(0, 0), Part::Page);
+        assert_eq!(toolbar::physical_height(1.5), 54);
+        assert_eq!(toolbar::physical_height(1.0), toolbar::HEIGHT);
+    }
+
+    /// A 1-pixel-per-byte picture: each pixel is BGRA (n, 0, 0, 255).
+    fn picture(values: &[u8]) -> Vec<u8> {
+        values.iter().flat_map(|value| [*value, 0, 0, 255]).collect()
+    }
+
+    fn reds(target: &[u8]) -> Vec<u8> {
+        target.chunks_exact(4).map(|pixel| pixel[2]).collect()
+    }
+
+    #[test]
+    fn a_picture_is_put_at_its_place_and_cut_to_its_rows_and_the_target() {
+        // A 3×3 target; a 2×2 picture at (2, 1) keeps only its left column.
+        let mut target = vec![0u8; 3 * 3 * 4];
+        blit(&mut target, 3, (0, 3), &picture(&[1, 2, 3, 4]), (2, 2), (2, 1));
+        assert_eq!(reds(&target), [0, 0, 0, 0, 0, 1, 0, 0, 3]);
+
+        // Below a toolbar of one row, a page drawn from the top loses its last row.
+        let mut target = vec![0u8; 2 * 3 * 4];
+        blit(&mut target, 2, (0, 1), &picture(&[9, 9, 9, 9]), (2, 2), (0, 0));
+        blit(&mut target, 2, (1, 3), &picture(&[1, 2, 3, 4, 5, 6]), (2, 3), (0, 1));
+        assert_eq!(reds(&target), [9, 9, 1, 2, 3, 4]);
+
+        // A popup above the page's rows is not drawn over the toolbar.
+        let mut target = vec![0u8; 2 * 2 * 4];
+        blit(&mut target, 2, (1, 2), &picture(&[7, 7, 8, 8]), (2, 2), (0, 0));
+        assert_eq!(reds(&target), [0, 0, 8, 8]);
     }
 }

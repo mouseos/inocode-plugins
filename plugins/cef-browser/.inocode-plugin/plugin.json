@@ -44,8 +44,20 @@
       "title": "開かないサイト",
       "description": "ホスト名。そのホストと、その下のホスト（example.com なら www.example.com も）を開かない",
       "default": []
+    },
+    "searchEngine": {
+      "type": "string",
+      "title": "アドレス欄で使う検索エンジン",
+      "enum": ["google", "yahoo-japan", "bing", "duckduckgo"],
+      "enumItemLabels": ["Google", "Yahoo! JAPAN", "Bing", "DuckDuckGo"],
+      "default": "google"
     }
   },
+
+  "commands": [
+    { "id": "clearBrowsingData", "title": "閲覧データを削除", "run": { "tool": "clear_browsing_data", "arguments": {} } }
+  ],
+  "menus": [ { "place": "view/browser/title", "command": "clearBrowsingData" } ],
 
   "permissions": {
     "browser": true,

@@ -7,6 +7,7 @@
 //! process: no remote debugging port is opened, and CEF reads no switches
 //! from the command line.
 
+mod address;
 mod events;
 mod frames;
 mod input;
@@ -14,6 +15,7 @@ mod mcp;
 mod shm;
 mod sites;
 mod snapshot;
+mod toolbar;
 mod tools;
 mod ui;
 
@@ -65,11 +67,7 @@ fn main() {
         locale: os_locale().map(|name| CefString::from(name.as_str())).unwrap_or_default(),
         ..Default::default()
     };
-    let home = std::env::var("INOCODE_PLUGIN_OPTION_HOMEPAGE")
-        .ok()
-        .filter(|page| !page.is_empty() && sites::blocked(page).is_none())
-        .unwrap_or_else(|| "about:blank".to_string());
-    let mut app = ui::app(home);
+    let mut app = ui::app(home_page());
     if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
         eprintln!(
             "CEF did not start; another inocode-cef may be using the profile {}",
@@ -85,6 +83,15 @@ fn main() {
     });
     run_message_loop();
     shutdown();
+}
+
+/// The setting `homePage`, which inocode passes as
+/// `INOCODE_PLUGIN_OPTION_HOMEPAGE`; `about:blank` when it is empty or blocked.
+fn home_page() -> String {
+    std::env::var("INOCODE_PLUGIN_OPTION_HOMEPAGE")
+        .ok()
+        .filter(|page| !page.is_empty() && sites::blocked(page).is_none())
+        .unwrap_or_else(|| "about:blank".to_string())
 }
 
 /// The CEF locale of the system's language, so that the menus, the
