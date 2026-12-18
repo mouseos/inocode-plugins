@@ -62,6 +62,7 @@ fn main() {
         log_file: text(profile.join("cef.log")),
         log_severity: LogSeverity::WARNING,
         persist_session_cookies: 1,
+        locale: os_locale().map(|name| CefString::from(name.as_str())).unwrap_or_default(),
         ..Default::default()
     };
     let home = std::env::var("INOCODE_PLUGIN_OPTION_HOMEPAGE")
@@ -84,4 +85,31 @@ fn main() {
     });
     run_message_loop();
     shutdown();
+}
+
+/// The CEF locale of the system's language, so that the menus, the
+/// developer tools and the languages a page is asked for follow it: the
+/// name of a `locales/<name>.pak` beside the program (`ja-JP`, else `ja`).
+fn os_locale() -> Option<String> {
+    let name = os_locale_name()?;
+    let folder = std::env::current_exe().ok()?.parent()?.join("locales");
+    let language = name.split('-').next()?.to_string();
+    [name, language].into_iter().find(|name| folder.join(format!("{name}.pak")).is_file())
+}
+
+#[cfg(windows)]
+fn os_locale_name() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    let mut buffer = [0u16; 85];
+    let length = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    (length > 1).then(|| String::from_utf16_lossy(&buffer[..length as usize - 1]))
+}
+
+#[cfg(not(windows))]
+fn os_locale_name() -> Option<String> {
+    let text = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))?;
+    let name = text.split(['.', '@']).next()?.replace('_', "-");
+    (name != "C" && name != "POSIX").then_some(name)
 }

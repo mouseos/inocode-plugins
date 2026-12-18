@@ -164,6 +164,21 @@ fn handle(message: Value) {
                 view.paused = message.get("paused") == Some(&Value::Bool(true));
             }
         }),
+        "key" if message.get("key").and_then(Value::as_str) == Some("F12") => {
+            let paused = VIEWS.with(|views| views.borrow().get(&instance).is_none_or(|view| view.paused));
+            if let (false, Some("down"), Some(page)) =
+                (paused, message.get("kind").and_then(Value::as_str), page_of(instance))
+            {
+                ui::show_devtools(page, None);
+            }
+        }
+        "context.select" | "context.cancel" => {
+            if let Some(page) = page_of(instance) {
+                let command = message.get("command").and_then(Value::as_i64).map(|command| command as i32);
+                ui::menu_answer(page, command.filter(|_| kind == "context.select"));
+            }
+        }
+        "browsing-data.clear" => ui::clear_browsing_data(instance),
         "pointer" | "wheel" | "key" | "ime.preedit" | "ime.commit" => {
             let paused = VIEWS.with(|views| views.borrow().get(&instance).is_none_or(|view| view.paused));
             if !paused {
@@ -513,6 +528,24 @@ pub fn cursor(page: i32, kind: CursorType) {
     for instance in instances_of(page) {
         send(json!({"type": "cursor", "instance": instance, "shape": shape}));
     }
+}
+
+/// Shows the menu of `page` at `at` (view coordinates) in the views that
+/// show the page. False when none does: nobody can choose from it.
+pub fn context_menu(page: i32, at: (i32, i32), items: Vec<Value>) -> bool {
+    let instances = instances_of(page);
+    let scale = STATE.pages.lock().expect("pages lock").get(&page).map_or(1.0, |page| page.scale);
+    let (x, y) = ((at.0 as f32 * scale).round() as i32, (at.1 as f32 * scale).round() as i32);
+    for instance in &instances {
+        send(json!({"type": "context.menu", "instance": instance, "x": x, "y": y, "items": items}));
+    }
+    !instances.is_empty()
+}
+
+/// Tells the view `instance` that the browsing data is gone: `cookies`
+/// were deleted, or -1 when the cookies could not be reached.
+pub fn data_cleared(instance: i64, cookies: i32) {
+    send(json!({"type": "browsing-data.cleared", "instance": instance, "cookies": cookies}));
 }
 
 pub fn status(page: i32, text: &str) {

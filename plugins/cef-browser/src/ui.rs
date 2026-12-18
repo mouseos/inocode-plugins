@@ -67,7 +67,11 @@ thread_local! {
     static BROWSERS: RefCell<BTreeMap<i32, Browser>> = const { RefCell::new(BTreeMap::new()) };
     static REGISTRATIONS: RefCell<HashMap<i32, Registration>> = RefCell::new(HashMap::new());
     static DIALOGS: RefCell<HashMap<i32, JsdialogCallback>> = RefCell::new(HashMap::new());
+    static MENUS: RefCell<HashMap<i32, RunContextMenuCallback>> = RefCell::new(HashMap::new());
 }
+
+/// The item CEF's menu gets for the developer tools.
+const DEVTOOLS: i32 = sys::cef_menu_id_t::MENU_ID_USER_FIRST as i32;
 
 pub type Job = Box<dyn FnOnce() + Send>;
 
@@ -363,6 +367,7 @@ wrap_life_span_handler! {
             BROWSERS.with(|all| all.borrow_mut().remove(&page));
             REGISTRATIONS.with(|all| all.borrow_mut().remove(&page));
             DIALOGS.with(|all| all.borrow_mut().remove(&page));
+            MENUS.with(|all| all.borrow_mut().remove(&page));
             crate::frames::forget(page);
             let empty = {
                 let mut pages = STATE.pages.lock().expect("pages lock");
@@ -552,6 +557,160 @@ wrap_display_handler! {
     }
 }
 
+/// A menu label without its keyboard accelerator (`&B`, `(&B)`).
+fn plain_label(label: &str) -> String {
+    let mut out = String::new();
+    let mut chars = label.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '(' && chars.peek() == Some(&'&') {
+            for c in chars.by_ref() {
+                if c == ')' {
+                    break;
+                }
+            }
+        } else if c == '&' {
+            if chars.peek() == Some(&'&') {
+                out.push('&');
+                chars.next();
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
+wrap_context_menu_handler! {
+    struct Menus;
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            if let Some(model) = model {
+                if model.count() > 0 {
+                    model.add_separator();
+                }
+                model.add_item(DEVTOOLS, Some(&CefString::from("検証")));
+            }
+        }
+
+        fn run_context_menu(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+            callback: Option<&mut RunContextMenuCallback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(page), Some(model), Some(callback)) = (id_of(browser), model, callback) else {
+                return 0;
+            };
+            let mut items = Vec::new();
+            for index in 0..model.count() {
+                let kind = model.type_at(index);
+                if kind == MenuItemType::SEPARATOR {
+                    if items.last().is_some_and(|item: &Value| item.get("separator").is_none()) {
+                        items.push(serde_json::json!({"separator": true}));
+                    }
+                } else if kind == MenuItemType::COMMAND || kind == MenuItemType::CHECK || kind == MenuItemType::RADIO {
+                    if model.is_visible_at(index) != 1 {
+                        continue;
+                    }
+                    items.push(serde_json::json!({
+                        "command": model.command_id_at(index),
+                        "label": plain_label(&text(&model.label_at(index))),
+                        "enabled": model.is_enabled_at(index) == 1,
+                    }));
+                }
+            }
+            let at = params.map_or((0, 0), |params| (params.xcoord(), params.ycoord()));
+            if crate::frames::context_menu(page, at, items) {
+                MENUS.with(|all| all.borrow_mut().insert(page, callback.clone()));
+            } else {
+                callback.cancel();
+            }
+            1
+        }
+
+        fn on_context_menu_command(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            params: Option<&mut ContextMenuParams>,
+            command_id: ::std::os::raw::c_int,
+            _event_flags: EventFlags,
+        ) -> ::std::os::raw::c_int {
+            if command_id != DEVTOOLS {
+                return 0;
+            }
+            if let Some(page) = id_of(browser) {
+                let at = params.map(|params| Point { x: params.xcoord(), y: params.ycoord() });
+                show_devtools(page, at);
+            }
+            1
+        }
+    }
+}
+
+/// Runs the item the person chose in the menu of `page`, or none; on the UI thread.
+pub fn menu_answer(page: i32, command: Option<i32>) {
+    let Some(callback) = MENUS.with(|all| all.borrow_mut().remove(&page)) else { return };
+    match command {
+        Some(command) => callback.cont(command, EventFlags::default()),
+        None => callback.cancel(),
+    }
+}
+
+wrap_client! {
+    struct DevToolsClient;
+
+    impl Client {}
+}
+
+/// Opens the developer tools of `page` in a window of their own, inspecting
+/// the element at `at` (view coordinates) when given; on the UI thread.
+pub fn show_devtools(page: i32, at: Option<Point>) {
+    let Some(host) = browser(page).and_then(|browser| browser.host()) else { return };
+    #[cfg(windows)]
+    let window = WindowInfo::default().set_as_popup(Default::default(), "開発者ツール");
+    #[cfg(not(windows))]
+    let window = WindowInfo::default();
+    let mut client = DevToolsClient::new();
+    host.show_dev_tools(Some(&window), Some(&mut client), Some(&BrowserSettings::default()), at.as_ref());
+}
+
+wrap_delete_cookies_callback! {
+    struct CookiesDeleted {
+        instance: i64,
+    }
+
+    impl DeleteCookiesCallback {
+        fn on_complete(&self, num_deleted: ::std::os::raw::c_int) {
+            crate::frames::data_cleared(self.instance, num_deleted);
+        }
+    }
+}
+
+/// Deletes every cookie and empties the cache of every page; `instance`
+/// is told when the cookies are gone. On the UI thread.
+pub fn clear_browsing_data(instance: i64) {
+    let browsers: Vec<Browser> = BROWSERS.with(|all| all.borrow().values().cloned().collect());
+    for browser in &browsers {
+        devtools_now(browser, "Network.clearBrowserCache", serde_json::json!({}));
+    }
+    let mut done = CookiesDeleted::new(instance);
+    let deleted = cookie_manager_get_global_manager(None)
+        .map(|cookies| cookies.delete_cookies(None, None, Some(&mut done)) == 1);
+    if deleted != Some(true) {
+        crate::frames::data_cleared(instance, -1);
+    }
+}
+
 wrap_client! {
     struct PageClient {
         display: DisplayHandler,
@@ -560,9 +719,14 @@ wrap_client! {
         requests: RequestHandler,
         loads: LoadHandler,
         dialogs: JsdialogHandler,
+        menus: ContextMenuHandler,
     }
 
     impl Client {
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(self.menus.clone())
+        }
+
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(self.display.clone())
         }
@@ -598,6 +762,7 @@ pub fn create(url: &str) -> Option<i32> {
         Requests::new(),
         Loads::new(),
         Dialogs::new(),
+        Menus::new(),
     );
     let window = WindowInfo {
         windowless_rendering_enabled: 1,
