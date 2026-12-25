@@ -12,6 +12,9 @@
 | 名前 | 中身 |
 |---|---|
 | `cef-browser` | 既定のブラウザー。CEF のページを画面の外で描き、ページの操作と DevTools の道具を MCP で出す（`plugins/cef-browser`） |
+| `computer-use` | PC のアプリの操作。本家の [Cua Driver](https://github.com/trycua/cua)（MIT）をそのまま MCP で起動する。独自のプログラムは持たない（`plugins/computer-use`） |
+
+`computer-use` の版を上げるときは、`plugin.json` の `version` と、`binaries` の URL と SHA-256 を、本家のリリース（`cua-driver-rs-v<版>`）の `-binary` のファイルのものに書き換えます。
 
 ## ビルド
 

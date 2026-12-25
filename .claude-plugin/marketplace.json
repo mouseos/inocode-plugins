@@ -6,6 +6,11 @@
       "name": "cef-browser",
       "description": "CEF のブラウザーと、ページの操作・DevTools の道具",
       "source": "./plugins/cef-browser"
+    },
+    {
+      "name": "computer-use",
+      "description": "PC のアプリを、スクリーンショットではなく画面の部品の一覧を読んで操作する（Cua Driver）",
+      "source": "./plugins/computer-use"
     }
   ]
 }

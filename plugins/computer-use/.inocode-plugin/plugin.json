@@ -1,0 +1,93 @@
+{
+  "apiVersion": 1,
+  "name": "computer-use",
+  "version": "0.86.0",
+  "displayName": "PC操作（Cua Driver）",
+  "description": "PC のアプリを、スクリーンショットではなく画面の部品の一覧を読んで操作する",
+  "author": {
+    "name": "inocode"
+  },
+  "license": "MIT",
+  "engines": {
+    "inocode": ">=0.1.0"
+  },
+  "binaries": {
+    "windows-x86_64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-windows-x86_64-binary.zip",
+      "sha256": "f40bbc4763a54d5d490e80fd62fd775010c531621efe3be107e04d03a79a17cd"
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-windows-arm64-binary.zip",
+      "sha256": "f60a449a8c7791121a8b481a95d83299a314cff5da688bb2bff0dc72975a8af7"
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-darwin-x86_64-binary.tar.gz",
+      "sha256": "ea814e7061e0a697c8237f019deb74bc1d91af8a7c83facc32a9e1c9183e8c96"
+    },
+    "macos-aarch64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-darwin-arm64-binary.tar.gz",
+      "sha256": "412c00fce748136335e64c15fc71fa333bf4233a9cdbfce57e8ffbc4270057ce"
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-linux-x86_64-binary.tar.gz",
+      "sha256": "07b49e93c1b05f9f4d60f50ed25e01f0a8ef93ecffb65f255970075c3277afff"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.86.0/cua-driver-rs-0.86.0-linux-arm64-binary.tar.gz",
+      "sha256": "70e048c6a0a0c5e07e9f9f04b3f004ade752c41d5a428b51b09603c8c6290281"
+    }
+  },
+  "mcpServers": {
+    "desktop": {
+      "command": "${PLUGIN_BIN}/cua-driver",
+      "args": [
+        "mcp",
+        "--legacy-mcp",
+        "--direct"
+      ],
+      "env": {
+        "CUA_DRIVER_POLICY_FILE": "${PLUGIN_ROOT}/policy.yaml",
+        "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false",
+        "CUA_DRIVER_RS_UPDATE_CHECK": "false"
+      }
+    }
+  },
+  "activation": {
+    "on": [
+      "tool"
+    ],
+    "toolsCache": true
+  },
+  "permissions": {
+    "browser": true,
+    "network": {
+      "hosts": []
+    },
+    "files": {
+      "read": [
+        "*"
+      ],
+      "write": [
+        "*"
+      ]
+    },
+    "process": {
+      "exec": [
+        {
+          "command": "*",
+          "args": [
+            "*"
+          ]
+        }
+      ]
+    },
+    "views": [],
+    "hooks": {
+      "events": []
+    },
+    "provider": false
+  },
+  "workspaceTrust": {
+    "untrusted": "none"
+  }
+}

@@ -1,0 +1,21 @@
+allow:
+  tools:
+    - list_apps
+    - list_windows
+    - launch_app
+    - verify_state
+    - run_steps
+    - click
+    - drag
+    - type_text
+    - press_key
+    - set_value
+    - scroll
+    - invoke_menu
+  rules:
+    # The driver's own default is true: naming it is required so that no
+    # picture is taken unasked.
+    - tool: get_window_state
+      constraints:
+        include_screenshot:
+          allowed: [true, false]
