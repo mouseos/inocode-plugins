@@ -1,0 +1,52 @@
+name: printing-press
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "New release tag, such as printing-press-f39f847-1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.26.5"
+          cache: false
+      - name: Take the fixed commit
+        run: |
+          git init -q source
+          git -C source remote add origin https://github.com/mvanhorn/printing-press-library.git
+          git -C source sparse-checkout set library/other/arxiv library/media-and-entertainment/hackernews library/other/open-meteo
+          git -C source fetch -q --depth 1 --filter=blob:none origin "$(cat printing-press/COMMIT)"
+          git -C source checkout -q FETCH_HEAD
+      - run: bash printing-press/build.sh source out
+      - name: List the tools of the Linux programs
+        run: |
+          for name in arxiv hackernews open-meteo; do
+            mkdir "try-$name"
+            tar -xf "out/$name-linux-amd64.tar.gz" -C "try-$name"
+            (printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'; sleep 2) |
+              "try-$name/$name-pp-mcp" | jq -er 'select(.id == 2) | [.result.tools[].name] | join(" ")'
+          done
+      - name: Publish as a new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          cat out/SHA256SUMS
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "$TAG" --notes "MCP servers built from printing-press-library $(cat printing-press/COMMIT) with printing-press/only-api-tools.patch"
