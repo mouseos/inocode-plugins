@@ -1,0 +1,75 @@
+{
+  "apiVersion": 1,
+  "name": "arxiv",
+  "version": "4.2.2-1",
+  "displayName": "arXiv",
+  "description": "arXiv の論文を検索し、題名・著者・要旨・リンクを読む",
+  "author": {
+    "name": "Hiten Shah and contributors"
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "inocode": ">=0.1.0"
+  },
+  "binaries": {
+    "windows-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/arxiv-windows-amd64.tar.gz",
+      "sha256": "5c78b1ea1882e00ebe51a8cfa1c348c38f520576da451f128d94c420a3adfb99"
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/arxiv-windows-arm64.tar.gz",
+      "sha256": "13692a1a48318954b2219d72ffa4379291399383a8148e20ac7ad70f65d18b46"
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/arxiv-darwin-amd64.tar.gz",
+      "sha256": "adc140ccb5cc5080b7006a199415dde9d6d036f642765110aeab30eaf3541043"
+    },
+    "macos-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/arxiv-darwin-arm64.tar.gz",
+      "sha256": "7f1564d184891006297b3cdcc412a67cc59baf7338fca74e3ec11612d90f1889"
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/arxiv-linux-amd64.tar.gz",
+      "sha256": "59866c5d6392c28e307c5832ca3b68147065a7531af60a16b0d340bacef94b10"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/arxiv-linux-arm64.tar.gz",
+      "sha256": "43a93b232648cbd893a717eeff3de674e9d9ca0eed5ee355fedee501bf2f0933"
+    }
+  },
+  "mcpServers": {
+    "arxiv": {
+      "command": "${PLUGIN_BIN}/arxiv-pp-mcp",
+      "args": []
+    }
+  },
+  "activation": {
+    "on": [
+      "tool"
+    ],
+    "toolsCache": true
+  },
+  "permissions": {
+    "network": {
+      "hosts": [
+        "export.arxiv.org"
+      ]
+    },
+    "files": {
+      "read": [],
+      "write": []
+    },
+    "process": {
+      "exec": []
+    },
+    "views": [],
+    "hooks": {
+      "events": []
+    },
+    "provider": false,
+    "browser": false
+  },
+  "workspaceTrust": {
+    "untrusted": "none"
+  }
+}

@@ -11,6 +11,24 @@
       "name": "computer-use",
       "description": "PC のアプリを、スクリーンショットではなく画面の部品の一覧を読んで操作する（Cua Driver）",
       "source": "./plugins/computer-use"
+    },
+    {
+      "name": "arxiv",
+      "description": "arXiv の論文を検索し、題名・著者・要旨・リンクを読む",
+      "recommended": true,
+      "source": "./plugins/arxiv"
+    },
+    {
+      "name": "hackernews",
+      "description": "Hacker News の記事一覧（人気・新着・Ask・Show・求人）、投稿とコメント、ユーザーを読む",
+      "recommended": true,
+      "source": "./plugins/hackernews"
+    },
+    {
+      "name": "open-meteo",
+      "description": "世界の天気予報、過去の天気、大気質、海の状況を読む（Open-Meteo の無料 API。商用以外の利用に限る）",
+      "recommended": true,
+      "source": "./plugins/open-meteo"
     }
   ]
 }

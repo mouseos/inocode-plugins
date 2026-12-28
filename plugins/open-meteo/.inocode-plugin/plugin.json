@@ -1,0 +1,83 @@
+{
+  "apiVersion": 1,
+  "name": "open-meteo",
+  "version": "3.6.1-1",
+  "displayName": "Open-Meteo（天気）",
+  "description": "世界の天気予報、過去の天気、大気質、海の状況を読む（Open-Meteo の無料 API。商用以外の利用に限る）",
+  "author": {
+    "name": "Trevin Chow and contributors"
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "inocode": ">=0.1.0"
+  },
+  "binaries": {
+    "windows-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/open-meteo-windows-amd64.tar.gz",
+      "sha256": "d16abbfdabe164a68a1fe99b23f700fb8cd15cabbb65fdfb50e5cdf46127870e"
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/open-meteo-windows-arm64.tar.gz",
+      "sha256": "f96e5dc469d8d7274ed402358f4e3097deac56b7433423e2f467e47b154661c9"
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/open-meteo-darwin-amd64.tar.gz",
+      "sha256": "9193860bd7abbcb88f4cdfd3f687c6f0766bf8623bc47b7f0345695497196f26"
+    },
+    "macos-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/open-meteo-darwin-arm64.tar.gz",
+      "sha256": "7135ee09bc8b27a55ec17479ba47871fa1620ff2f6d236a549aadab37ee0a2fd"
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/open-meteo-linux-amd64.tar.gz",
+      "sha256": "ea8379152d05ebebd2fe9296f255df42204ce85b73172bb8a09850c8a107ecee"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/open-meteo-linux-arm64.tar.gz",
+      "sha256": "f1089ffc19b48d85e77848e5171dcdcbd8f846b44a97e2798d0f3dbdd67db886"
+    }
+  },
+  "mcpServers": {
+    "open-meteo": {
+      "command": "${PLUGIN_BIN}/open-meteo-pp-mcp",
+      "args": []
+    }
+  },
+  "activation": {
+    "on": [
+      "tool"
+    ],
+    "toolsCache": true
+  },
+  "permissions": {
+    "network": {
+      "hosts": [
+        "api.open-meteo.com",
+        "air-quality-api.open-meteo.com",
+        "archive-api.open-meteo.com",
+        "climate-api.open-meteo.com",
+        "ensemble-api.open-meteo.com",
+        "flood-api.open-meteo.com",
+        "geocoding-api.open-meteo.com",
+        "marine-api.open-meteo.com",
+        "seasonal-api.open-meteo.com"
+      ]
+    },
+    "files": {
+      "read": [],
+      "write": []
+    },
+    "process": {
+      "exec": []
+    },
+    "views": [],
+    "hooks": {
+      "events": []
+    },
+    "provider": false,
+    "browser": false
+  },
+  "workspaceTrust": {
+    "untrusted": "none"
+  }
+}

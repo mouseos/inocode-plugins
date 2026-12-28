@@ -1,0 +1,75 @@
+{
+  "apiVersion": 1,
+  "name": "hackernews",
+  "version": "3.9.0-1",
+  "displayName": "Hacker News",
+  "description": "Hacker News の記事一覧（人気・新着・Ask・Show・求人）、投稿とコメント、ユーザーを読む",
+  "author": {
+    "name": "Trevin Chow and contributors"
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "inocode": ">=0.1.0"
+  },
+  "binaries": {
+    "windows-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/hackernews-windows-amd64.tar.gz",
+      "sha256": "c81ab55d70cf630b9742a457c196e3e18c492ce4fe5ab002736d20c7ac5d23a8"
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/hackernews-windows-arm64.tar.gz",
+      "sha256": "ff30a1da27afcc6c3f063f9bdcc4ace535a59faeb5f02e1f82076db09d61c3ac"
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/hackernews-darwin-amd64.tar.gz",
+      "sha256": "cc57d61ad133462efbb858478c89ee9a6503197e6aa6b78d8e72e96fb6dba105"
+    },
+    "macos-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/hackernews-darwin-arm64.tar.gz",
+      "sha256": "a7e936400827827c9b88043ee3f05f95687ed268558b355809dc3abe6f69aad2"
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/hackernews-linux-amd64.tar.gz",
+      "sha256": "c1194fd4303180c896f36fb26d09fe194cafcb663048a0a54152abe620417ef6"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/mouseos/inocode-plugins/releases/download/printing-press-f39f847-1/hackernews-linux-arm64.tar.gz",
+      "sha256": "f5f538278f42719afea6a5684b1115c94dce6e0bbb92e763331c4f16f2107115"
+    }
+  },
+  "mcpServers": {
+    "hackernews": {
+      "command": "${PLUGIN_BIN}/hackernews-pp-mcp",
+      "args": []
+    }
+  },
+  "activation": {
+    "on": [
+      "tool"
+    ],
+    "toolsCache": true
+  },
+  "permissions": {
+    "network": {
+      "hosts": [
+        "hacker-news.firebaseio.com"
+      ]
+    },
+    "files": {
+      "read": [],
+      "write": []
+    },
+    "process": {
+      "exec": []
+    },
+    "views": [],
+    "hooks": {
+      "events": []
+    },
+    "provider": false,
+    "browser": false
+  },
+  "workspaceTrust": {
+    "untrusted": "none"
+  }
+}
