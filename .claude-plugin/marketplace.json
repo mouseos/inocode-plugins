@@ -3,36 +3,50 @@
   "owner": { "name": "inocode" },
   "plugins": [
     {
-      "name": "cef-browser",
-      "description": "CEF のブラウザーと、ページの操作・DevTools の道具",
-      "source": "./plugins/cef-browser"
-    },
-    {
-      "name": "computer-use",
-      "description": "PC のアプリを、スクリーンショットではなく画面の部品の一覧を読んで操作する（Cua Driver）",
-      "source": "./plugins/computer-use"
-    },
-    {
       "name": "cli-printing-press",
-      "description": "API の仕様から、エージェント向けの CLI・スキル・MCP サーバーを作る（本家をそのまま入れる。CLI を作るには Go が必要）",
+      "displayName": "CLI Printing Press",
+      "description": "API の仕様から CLI・スキル・MCP サーバーを作る",
+      "category": "development",
       "recommended": true,
       "source": "./plugins/cli-printing-press"
     },
     {
+      "name": "cef-browser",
+      "displayName": "ブラウザー",
+      "description": "Web ページを開いて操作する",
+      "category": "productivity",
+      "recommended": true,
+      "source": "./plugins/cef-browser"
+    },
+    {
+      "name": "computer-use",
+      "displayName": "Computer Use",
+      "description": "このコンピューターのアプリを操作する",
+      "category": "productivity",
+      "recommended": true,
+      "source": "./plugins/computer-use"
+    },
+    {
       "name": "arxiv",
-      "description": "arXiv の論文を検索し、題名・著者・要旨・リンクを読む",
+      "displayName": "arXiv",
+      "description": "論文を検索し、題名・著者・要旨を読む",
+      "category": "education",
       "recommended": true,
       "source": "./plugins/arxiv"
     },
     {
       "name": "hackernews",
-      "description": "Hacker News の記事一覧（人気・新着・Ask・Show・求人）、投稿とコメント、ユーザーを読む",
+      "displayName": "Hacker News",
+      "description": "記事の一覧、投稿とコメントを読む",
+      "category": "communication",
       "recommended": true,
       "source": "./plugins/hackernews"
     },
     {
       "name": "open-meteo",
-      "description": "世界の天気予報、過去の天気、大気質、海の状況を読む（Open-Meteo の無料 API。商用以外の利用に限る）",
+      "displayName": "Open-Meteo",
+      "description": "世界の天気予報と過去の天気を読む",
+      "category": "data",
       "recommended": true,
       "source": "./plugins/open-meteo"
     }

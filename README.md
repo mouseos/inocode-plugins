@@ -11,8 +11,8 @@
 
 | 名前 | 中身 |
 |---|---|
-| `cef-browser` | 既定のブラウザー。CEF のページを画面の外で描き、ページの操作と DevTools の道具を MCP で出す（`plugins/cef-browser`） |
-| `computer-use` | PC のアプリの操作。本家の [Cua Driver](https://github.com/trycua/cua)（MIT）をそのまま MCP で起動する。独自のプログラムは持たない（`plugins/computer-use`） |
+| `cef-browser` | 既定のブラウザー。CEF のページを画面の外で描き、ページの操作と DevTools の道具を MCP で出す（おすすめ）（`plugins/cef-browser`） |
+| `computer-use` | PC のアプリの操作。本家の [Cua Driver](https://github.com/trycua/cua)（MIT）をそのまま MCP で起動する。独自のプログラムは持たない（おすすめ）（`plugins/computer-use`） |
 | `cli-printing-press` | API の仕様から CLI・スキル・MCP サーバーを作る。本家の [CLI Printing Press](https://github.com/mvanhorn/cli-printing-press)（MIT）の公式の実行ファイルとスキルをそのまま入れる。inocode に標準で入る（`plugins/cli-printing-press`） |
 | `arxiv` | arXiv の論文検索（おすすめ） |
 | `hackernews` | Hacker News の記事・コメント・ユーザー（おすすめ） |
@@ -24,7 +24,7 @@
 
 `arxiv`・`hackernews`・`open-meteo` は、[printing-press-library](https://github.com/mvanhorn/printing-press-library)（Apache-2.0）のソースを `printing-press/COMMIT` のコミットで取り、`printing-press/only-api-tools.patch` を当てて、GitHub Actions（`printing-press`）でビルドしたものです。版を上げるときは、`COMMIT` を書き換えて新しいタグで動かし、できたリリースの `SHA256SUMS` を各 `plugin.json` に書きます。一度出したリリースの中身は差し替えません。
 
-カタログの `"recommended": true` は、inocode の「おすすめ」に出す印です。inocode は、このカタログの印だけを認めます。
+カタログの `"recommended": true` は、inocode の「おすすめ」に出す印です。inocode は、このカタログの印だけを認めます。`displayName`・`description`・`category` は、ストアのカードに出る名前・説明・カテゴリーです。
 
 ## ビルド
 
