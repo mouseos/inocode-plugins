@@ -62,20 +62,7 @@
         "marine-api.open-meteo.com",
         "seasonal-api.open-meteo.com"
       ]
-    },
-    "files": {
-      "read": [],
-      "write": []
-    },
-    "process": {
-      "exec": []
-    },
-    "views": [],
-    "hooks": {
-      "events": []
-    },
-    "provider": false,
-    "browser": false
+    }
   },
   "workspaceTrust": {
     "untrusted": "none"

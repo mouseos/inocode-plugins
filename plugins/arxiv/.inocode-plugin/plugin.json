@@ -54,20 +54,7 @@
       "hosts": [
         "export.arxiv.org"
       ]
-    },
-    "files": {
-      "read": [],
-      "write": []
-    },
-    "process": {
-      "exec": []
-    },
-    "views": [],
-    "hooks": {
-      "events": []
-    },
-    "provider": false,
-    "browser": false
+    }
   },
   "workspaceTrust": {
     "untrusted": "none"
