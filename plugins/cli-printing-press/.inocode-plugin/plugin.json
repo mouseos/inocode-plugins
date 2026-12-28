@@ -1,0 +1,68 @@
+{
+  "apiVersion": 1,
+  "name": "cli-printing-press",
+  "version": "4.36.2",
+  "displayName": "CLI Printing Press",
+  "description": "API の仕様から、エージェント向けの CLI・スキル・MCP サーバーを作る（本家をそのまま入れる。CLI を作るには Go が必要）",
+  "author": {
+    "name": "Matt Van Horn and Trevin Chow"
+  },
+  "license": "MIT",
+  "engines": {
+    "inocode": ">=0.1.0"
+  },
+  "binaries": {
+    "windows-x86_64": {
+      "url": "https://github.com/mvanhorn/cli-printing-press/releases/download/v4.36.2/cli-printing-press_windows_amd64.zip",
+      "sha256": "d62740fd7d67803b742408bc244ed40049abf5bdd9832b8a2ddecaad73151261"
+    },
+    "windows-aarch64": {
+      "url": "https://github.com/mvanhorn/cli-printing-press/releases/download/v4.36.2/cli-printing-press_windows_arm64.zip",
+      "sha256": "17e3593fdf4afe4ee5b6f098cff24378fa0cee47fd4f6259717fa1360e54b591"
+    },
+    "macos-x86_64": {
+      "url": "https://github.com/mvanhorn/cli-printing-press/releases/download/v4.36.2/cli-printing-press_darwin_amd64.tar.gz",
+      "sha256": "32677d6da5ab76620146f829e1d2b99eb20e331a5e118f006a00d80b1dbb1489"
+    },
+    "macos-aarch64": {
+      "url": "https://github.com/mvanhorn/cli-printing-press/releases/download/v4.36.2/cli-printing-press_darwin_arm64.tar.gz",
+      "sha256": "b7f05fcf09fdfeb57027abe7f3eb806df487ab19b3e7199ce67de6adc0226a34"
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/mvanhorn/cli-printing-press/releases/download/v4.36.2/cli-printing-press_linux_amd64.tar.gz",
+      "sha256": "ada83fc8636904520da38bba8d3e489f21215ada298ed6c7af47b1725023ea45"
+    },
+    "linux-aarch64": {
+      "url": "https://github.com/mvanhorn/cli-printing-press/releases/download/v4.36.2/cli-printing-press_linux_arm64.tar.gz",
+      "sha256": "7ea6970adf76f58854b017aa05cec3328f92b4a0f49edd2807c520431c54047e"
+    }
+  },
+  "permissions": {
+    "network": {
+      "hosts": [
+        "*"
+      ]
+    },
+    "files": {
+      "read": [
+        "*"
+      ],
+      "write": [
+        "*"
+      ]
+    },
+    "process": {
+      "exec": [
+        {
+          "command": "*",
+          "args": [
+            "*"
+          ]
+        }
+      ]
+    }
+  },
+  "workspaceTrust": {
+    "untrusted": "none"
+  }
+}
