@@ -15,6 +15,7 @@
     {
       "name": "cli-printing-press",
       "description": "API の仕様から、エージェント向けの CLI・スキル・MCP サーバーを作る（本家をそのまま入れる。CLI を作るには Go が必要）",
+      "recommended": true,
       "source": "./plugins/cli-printing-press"
     },
     {
